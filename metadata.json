@@ -1,0 +1,6 @@
+{
+  "name": "Aventuras en Buenos Aires — Para Natalia",
+  "description": "Videojuego retro de plataformas 2D estilo pixel art ambientado en las calles de Buenos Aires al atardecer, dedicado a Natalia.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

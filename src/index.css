@@ -1,0 +1,207 @@
+@import "tailwindcss";
+
+:root {
+  --ba-sky-top: #927eba;
+  --ba-sky-mid: #d99dae;
+  --ba-sky-low: #f7c79d;
+  --ba-ink: #2b2130;
+  --ba-cream: #fff6e6;
+  --ba-gold: #ffd44d;
+  --ba-pink: #ff629a;
+  --ba-celeste: #75b8e8;
+  --ba-jacaranda: #9b6bc7;
+}
+
+* {
+  box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+}
+
+html,
+body,
+#root {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  background-color: #23192d;
+  font-family: 'Press Start 2P', ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.ba-backdrop {
+  background: linear-gradient(180deg, #8b77b6 0%, #8b77b6 48%, #3d333c 52%, #23192d 100%);
+}
+
+.pixel-canvas {
+  image-rendering: -moz-crisp-edges;
+  image-rendering: -webkit-crisp-edges;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+}
+
+.pixel-text-shadow {
+  text-shadow:
+    0 2px 0 #2b2130,
+    2px 0 0 #2b2130,
+    -2px 0 0 #2b2130,
+    0 -2px 0 #2b2130,
+    2px 2px 0 #2b2130,
+    -2px 2px 0 #2b2130,
+    2px -2px 0 #2b2130,
+    -2px -2px 0 #2b2130,
+    0 4px 0 rgba(28, 18, 34, 0.55);
+}
+
+.pixel-text-shadow-sm {
+  text-shadow:
+    0 1.5px 0 #2b2130,
+    1.5px 0 0 #2b2130,
+    -1.5px 0 0 #2b2130,
+    0 -1.5px 0 #2b2130,
+    1.5px 1.5px 0 #2b2130,
+    -1.5px 1.5px 0 #2b2130,
+    0 2.5px 0 rgba(28, 18, 34, 0.45);
+}
+
+.pixel-panel {
+  background: rgba(43, 33, 48, 0.92);
+  border: 3px solid #fff3d6;
+  box-shadow:
+    0 0 0 3px #2b2130,
+    0 8px 0 rgba(24, 15, 30, 0.65),
+    inset 0 2px 0 rgba(255, 255, 255, 0.14);
+}
+
+.pixel-btn {
+  border: 3px solid #2b2130;
+  box-shadow:
+    inset 0 3px 0 rgba(255, 255, 255, 0.42),
+    inset 0 -3px 0 rgba(0, 0, 0, 0.25),
+    0 4px 0 #2b2130;
+  transition: transform 90ms ease, box-shadow 90ms ease, background-color 120ms ease;
+}
+
+.pixel-btn:hover {
+  transform: translateY(-1px);
+  box-shadow:
+    inset 0 3px 0 rgba(255, 255, 255, 0.5),
+    inset 0 -3px 0 rgba(0, 0, 0, 0.25),
+    0 5px 0 #2b2130;
+}
+
+.pixel-btn:active {
+  transform: translateY(3px);
+  box-shadow:
+    inset 0 2px 0 rgba(255, 255, 255, 0.3),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.2),
+    0 1px 0 #2b2130;
+}
+
+.pixel-btn:focus-visible {
+  outline: 3px solid #ffd44d;
+  outline-offset: 2px;
+}
+
+.touch-controls-shell {
+  display: none;
+  padding-bottom: max(10px, env(safe-area-inset-bottom));
+  padding-left: max(10px, env(safe-area-inset-left));
+  padding-right: max(10px, env(safe-area-inset-right));
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.touch-controls-shell[data-force='true'] {
+  display: flex;
+}
+
+@media (hover: none) and (pointer: coarse), (max-width: 767px), (max-height: 520px) {
+  .touch-controls-shell[data-force='auto'] {
+    display: flex;
+  }
+}
+
+.touch-dpad {
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.touch-btn {
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  background: rgba(43, 33, 48, 0.62);
+  border: 3px solid rgba(255, 243, 214, 0.9);
+  box-shadow:
+    0 0 0 2px #2b2130,
+    inset 0 2px 0 rgba(255, 255, 255, 0.2),
+    0 4px 0 rgba(24, 15, 30, 0.55);
+  backdrop-filter: blur(3px);
+  -webkit-backdrop-filter: blur(3px);
+  transition: transform 60ms ease, background-color 60ms ease, box-shadow 60ms ease;
+}
+
+.touch-btn-dir {
+  width: 56px;
+  height: 56px;
+}
+
+.touch-btn-crouch {
+  width: 56px;
+  height: 48px;
+  background: rgba(43, 33, 48, 0.62);
+}
+
+.touch-btn-jump {
+  width: 82px;
+  height: 70px;
+  background: rgba(255, 98, 154, 0.72);
+  border-color: #fff6e6;
+}
+
+@media (max-height: 520px) {
+  .touch-controls-shell {
+    padding-bottom: max(6px, env(safe-area-inset-bottom));
+  }
+  .touch-btn-dir {
+    width: 48px;
+    height: 44px;
+  }
+  .touch-btn-crouch {
+    width: 48px;
+    height: 40px;
+  }
+  .touch-btn-jump {
+    width: 72px;
+    height: 52px;
+  }
+}
+
+.touch-btn:active,
+.touch-btn[data-active='true'] {
+  background: rgba(255, 98, 154, 0.92);
+  transform: translateY(2px);
+  box-shadow:
+    0 0 0 2px #2b2130,
+    0 1px 0 rgba(24, 15, 30, 0.55);
+}
+
+.touch-btn-jump:active,
+.touch-btn-jump[data-active='true'] {
+  background: rgba(255, 212, 77, 0.95);
+  color: #2b2130;
+}
+
+.touch-btn-crouch[data-active='true'],
+.touch-btn-crouch:active {
+  background: rgba(116, 185, 232, 0.92);
+}
+
+.hud-safe-top {
+  padding-top: max(10px, env(safe-area-inset-top));
+  padding-left: max(12px, env(safe-area-inset-left));
+  padding-right: max(12px, env(safe-area-inset-right));
+}
