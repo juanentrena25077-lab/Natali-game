@@ -14,6 +14,7 @@ import {
 import { generateBuenosAiresLevel } from './level';
 import { applyShopPurchase, canBuyShopItem, createEmptyPowerUps } from './shop';
 import { createDefaultSave, normalizeSavedState } from './storage';
+import { resolveJoystickDirs } from '../components/VirtualJoystick';
 import {
   getCharacterAbilityBubble,
   getConsumableAbilityGain,
@@ -281,5 +282,15 @@ test('Local save state normalizes partial or corrupted data safely', () => {
   assert.deepEqual(clamped.completedLevels, [1, 3, 7]);
   assert.equal(clamped.muted, true);
 });
+
+test('Virtual joystick resolves deadzone, left/right, and diagonal crouch accurately', () => {
+  assert.deepEqual(resolveJoystickDirs(0, 0), { left: false, right: false, down: false });
+  assert.deepEqual(resolveJoystickDirs(-0.15, 0.2), { left: false, right: false, down: false });
+  assert.deepEqual(resolveJoystickDirs(-0.8, 0), { left: true, right: false, down: false });
+  assert.deepEqual(resolveJoystickDirs(0.8, 0), { left: false, right: true, down: false });
+  assert.deepEqual(resolveJoystickDirs(0, 0.85), { left: false, right: false, down: true });
+  assert.deepEqual(resolveJoystickDirs(0.6, 0.7), { left: false, right: true, down: true });
+});
+
 
 

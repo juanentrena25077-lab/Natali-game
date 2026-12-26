@@ -1625,7 +1625,7 @@ export class BuenosAiresGameEngine {
   }
 
   private emitHud(force: boolean): void {
-    if (!force && this.elapsedTime - this.lastHudEmit < 0.08) return;
+    if (!force && (this.phase !== 'playing' || this.elapsedTime - this.lastHudEmit < 0.12)) return;
     this.lastHudEmit = this.elapsedTime;
     this.onHudUpdate({
       phase: this.phase,

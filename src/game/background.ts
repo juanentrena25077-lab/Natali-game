@@ -142,10 +142,13 @@ export class BuenosAiresBackground {
   private farLayer: HTMLCanvasElement;
   private midLayer: HTMLCanvasElement;
   private skyCanvas: HTMLCanvasElement;
+  private scrimCanvas: HTMLCanvasElement;
   private readonly farW = 640;
   private readonly midW = 640;
   private imageCache = new Map<LevelTheme, HTMLCanvasElement>();
   private loadingThemes = new Set<LevelTheme>();
+  private preloadQueue: LevelTheme[] = [];
+  private preloadScheduled = false;
 
   private stars = [
     { x: 38, y: 24, s: 1, p: 0.4 },
@@ -171,34 +174,63 @@ export class BuenosAiresBackground {
 
   constructor(theme: LevelTheme = 'sunset') {
     this.skyCanvas = createOffscreen(INTERNAL_W, INTERNAL_H);
+    this.scrimCanvas = createOffscreen(INTERNAL_W, 48);
     this.farLayer = createOffscreen(this.farW, INTERNAL_H);
     this.midLayer = createOffscreen(this.midW, INTERNAL_H);
+
+    // Pre-bake subtle top HUD readability scrim once instead of creating a gradient every frame
+    const scCtx = this.scrimCanvas.getContext('2d')!;
+    const scrim = scCtx.createLinearGradient(0, 0, 0, 48);
+    scrim.addColorStop(0, 'rgba(24, 17, 34, 0.34)');
+    scrim.addColorStop(1, 'rgba(24, 17, 34, 0)');
+    scCtx.fillStyle = scrim;
+    scCtx.fillRect(0, 0, INTERNAL_W, 48);
 
     this.currentTheme = theme;
     this.bakeSky(theme);
     this.bakeFarSkyline();
     this.bakeMidLayer();
-    this.ensureThemeLoaded(theme);
-    // Warm the rest of the Buenos Aires backgrounds asynchronously for instant planet-map switching
-    if (typeof Image !== 'undefined') {
-      (Object.keys(THEME_BG_URLS) as LevelTheme[]).forEach((t) => {
-        if (t !== theme) this.ensureThemeLoaded(t);
-      });
-    }
+    // Load only the active level immediately; lazily warm others one-by-one so phones boot fast & light!
+    this.preloadQueue = (Object.keys(THEME_BG_URLS) as LevelTheme[]).filter((t) => t !== theme);
+    this.ensureThemeLoaded(theme, () => this.scheduleNextPreload());
   }
 
-  private ensureThemeLoaded(theme: LevelTheme): void {
+  private scheduleNextPreload(): void {
+    if (this.preloadScheduled || this.preloadQueue.length === 0 || typeof window === 'undefined') {
+      return;
+    }
+    this.preloadScheduled = true;
+    const run = () => {
+      this.preloadScheduled = false;
+      const next = this.preloadQueue.shift();
+      if (!next) return;
+      if (this.imageCache.has(next)) {
+        this.scheduleNextPreload();
+      } else {
+        this.ensureThemeLoaded(next, () => this.scheduleNextPreload());
+      }
+    };
+    window.setTimeout(run, 600);
+  }
+
+  private ensureThemeLoaded(theme: LevelTheme, onDone?: () => void): void {
     if (typeof Image === 'undefined') return;
-    if (this.imageCache.has(theme) || this.loadingThemes.has(theme)) return;
+    if (this.imageCache.has(theme)) {
+      onDone?.();
+      return;
+    }
+    if (this.loadingThemes.has(theme)) return;
     this.loadingThemes.add(theme);
     const img = new Image();
     img.decoding = 'async';
     img.onload = () => {
       this.loadingThemes.delete(theme);
-      this.imageCache.set(theme, downscaleCrispBackground(img, 1024, 576));
+      this.imageCache.set(theme, downscaleCrispBackground(img, 960, 540));
+      onDone?.();
     };
     img.onerror = () => {
       this.loadingThemes.delete(theme);
+      onDone?.();
     };
     img.src = THEME_BG_URLS[theme];
   }
@@ -544,16 +576,12 @@ export class BuenosAiresBackground {
       ctx.save();
       ctx.fillStyle = '#2b2130';
       ctx.fillRect(0, 0, INTERNAL_W, INTERNAL_H);
+      // Already pre-downscaled with high quality mipmap; standard blit keeps mobile 60fps silky!
       ctx.imageSmoothingEnabled = true;
-      ctx.imageSmoothingQuality = 'high';
       ctx.drawImage(bgImg, 0, 0, bgImg.width, bgImg.height, drawX, drawY, drawW, drawH);
 
-      // Subtle dark-tinted top scrim so white HUD labels remain razor-readable on bright morning skies
-      const scrim = ctx.createLinearGradient(0, 0, 0, 48);
-      scrim.addColorStop(0, 'rgba(24, 17, 34, 0.34)');
-      scrim.addColorStop(1, 'rgba(24, 17, 34, 0)');
-      ctx.fillStyle = scrim;
-      ctx.fillRect(0, 0, INTERNAL_W, 48);
+      // Blit pre-baked top HUD readability scrim
+      ctx.drawImage(this.scrimCanvas, 0, 0);
 
       // Subtle living sky details matched to each Buenos Aires neighborhood
       if (this.currentTheme === 'twilight' || this.currentTheme === 'finale') {

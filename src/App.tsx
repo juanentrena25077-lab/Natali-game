@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { FinaleVideoModal } from './components/FinaleVideoModal';
 import { KioscoShop } from './components/KioscoShop';
+import { JoystickDirs, VirtualJoystick } from './components/VirtualJoystick';
 import { WorldPlanetMap } from './components/WorldPlanetMap';
 import { BuenosAiresGameEngine } from './game/engine';
 import { createEmptyPowerUps } from './game/shop';
@@ -170,13 +171,7 @@ export default function App() {
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [showFinaleVideo, setShowFinaleVideo] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
-  const [activePad, setActivePad] = useState<{
-    left: boolean;
-    right: boolean;
-    down: boolean;
-    jump: boolean;
-  }>({ left: false, right: false, down: false, jump: false });
-  const dpadPointerMap = useRef<Map<number, 'left' | 'right' | 'down' | null>>(new Map());
+  const [activeJump, setActiveJump] = useState(false);
   const jumpPointers = useRef<Set<number>>(new Set());
 
   useEffect(() => {
@@ -268,71 +263,36 @@ export default function App() {
       const root = document.documentElement as HTMLElement & {
         webkitRequestFullscreen?: () => Promise<void> | void;
       };
+      const orient = screen.orientation as ScreenOrientation & {
+        lock?: (o: string) => Promise<void>;
+        unlock?: () => void;
+      };
       if (doc.fullscreenElement || doc.webkitFullscreenElement) {
+        if (orient?.unlock) orient.unlock();
         if (doc.exitFullscreen) await doc.exitFullscreen();
         else if (doc.webkitExitFullscreen) await doc.webkitExitFullscreen();
       } else {
-        if (root.requestFullscreen) await root.requestFullscreen();
-        else if (root.webkitRequestFullscreen) await root.webkitRequestFullscreen();
+        if (root.requestFullscreen) {
+          await root.requestFullscreen({ navigationUI: 'hide' });
+        } else if (root.webkitRequestFullscreen) {
+          await root.webkitRequestFullscreen();
+        }
+        // Best-effort landscape lock on mobile browsers for true edge-to-edge widescreen play
+        try {
+          if (orient?.lock) await orient.lock('landscape');
+        } catch {
+          // Ignored on desktop or iOS Safari
+        }
       }
     } catch {
       // Ignore fullscreen denial inside sandboxed iframes or unsupported mobile browsers
     }
   };
 
-  const syncDpadFromMap = () => {
-    const map = dpadPointerMap.current;
-    let left = false;
-    let right = false;
-    let down = false;
-    map.forEach((dir) => {
-      if (dir === 'left') left = true;
-      if (dir === 'right') right = true;
-      if (dir === 'down') down = true;
-    });
-    engineRef.current?.setTouchInput('left', left);
-    engineRef.current?.setTouchInput('right', right);
-    engineRef.current?.setTouchInput('down', down);
-    setActivePad((prev) =>
-      prev.left === left && prev.right === right && prev.down === down
-        ? prev
-        : { ...prev, left, right, down },
-    );
-  };
-
-  const resolveDpadDir = (clientX: number, clientY: number): 'left' | 'right' | 'down' | null => {
-    const el = document.elementFromPoint(clientX, clientY)?.closest('[data-pad-dir]');
-    const dir = el?.getAttribute('data-pad-dir');
-    if (dir === 'left' || dir === 'right' || dir === 'down') return dir;
-    return null;
-  };
-
-  const handleDpadPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    e.preventDefault();
-    try {
-      e.currentTarget.setPointerCapture(e.pointerId);
-    } catch {
-      // Ignore pointer capture errors on synthetic events
-    }
-    dpadPointerMap.current.set(e.pointerId, resolveDpadDir(e.clientX, e.clientY));
-    syncDpadFromMap();
-  };
-
-  const handleDpadPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!dpadPointerMap.current.has(e.pointerId)) return;
-    e.preventDefault();
-    const dir = resolveDpadDir(e.clientX, e.clientY);
-    if (dpadPointerMap.current.get(e.pointerId) !== dir) {
-      dpadPointerMap.current.set(e.pointerId, dir);
-      syncDpadFromMap();
-    }
-  };
-
-  const handleDpadPointerEnd = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!dpadPointerMap.current.has(e.pointerId)) return;
-    e.preventDefault();
-    dpadPointerMap.current.delete(e.pointerId);
-    syncDpadFromMap();
+  const handleJoystickChange = (dirs: JoystickDirs) => {
+    engineRef.current?.setTouchInput('left', dirs.left);
+    engineRef.current?.setTouchInput('right', dirs.right);
+    engineRef.current?.setTouchInput('down', dirs.down);
   };
 
   const handleJumpPointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
@@ -344,7 +304,7 @@ export default function App() {
     }
     jumpPointers.current.add(e.pointerId);
     engineRef.current?.setTouchInput('jump', true);
-    setActivePad((prev) => (prev.jump ? prev : { ...prev, jump: true }));
+    setActiveJump(true);
   };
 
   const handleJumpPointerEnd = (e: React.PointerEvent<HTMLButtonElement>) => {
@@ -353,19 +313,18 @@ export default function App() {
     jumpPointers.current.delete(e.pointerId);
     const held = jumpPointers.current.size > 0;
     engineRef.current?.setTouchInput('jump', held);
-    setActivePad((prev) => (prev.jump === held ? prev : { ...prev, jump: held }));
+    setActiveJump(held);
   };
 
   const handleToggleTouchControls = (e: React.MouseEvent<HTMLButtonElement>) => {
     e.currentTarget.blur();
     setTouchMode((prev) => (prev === 'on' ? 'off' : 'on'));
-    dpadPointerMap.current.clear();
     jumpPointers.current.clear();
     engineRef.current?.setTouchInput('left', false);
     engineRef.current?.setTouchInput('right', false);
     engineRef.current?.setTouchInput('down', false);
     engineRef.current?.setTouchInput('jump', false);
-    setActivePad({ left: false, right: false, down: false, jump: false });
+    setActiveJump(false);
   };
 
   const isPlaying = hud.phase === 'playing';
@@ -373,19 +332,18 @@ export default function App() {
 
   useEffect(() => {
     if (!isPlaying) {
-      dpadPointerMap.current.clear();
       jumpPointers.current.clear();
-      setActivePad({ left: false, right: false, down: false, jump: false });
+      setActiveJump(false);
     }
   }, [isPlaying]);
 
   return (
-    <div className="relative w-screen h-[100dvh] overflow-hidden flex items-center justify-center ba-backdrop">
-      {/* Isolated Pixel-Art Canvas Viewport (480x270 scaled crisp full-viewport) */}
+    <div className="fixed inset-0 w-full h-full overflow-hidden flex items-center justify-center ba-backdrop">
+      {/* Isolated Pixel-Art Canvas Viewport (edge-to-edge on landscape/fullscreen) */}
       <canvas
         ref={canvasRef}
         data-testid="game-canvas"
-        className="pixel-canvas w-full h-full object-contain block"
+        className="pixel-canvas game-canvas-fit block"
         aria-label="Aventuras en Buenos Aires"
       />
 
@@ -684,55 +642,16 @@ export default function App() {
             data-testid="mobile-controls"
             className="touch-controls-shell w-full items-end justify-between pointer-events-none pt-1"
           >
-            {/* Left thumb: Slide-friendly D-Pad (Izquierda, Agacharse, Derecha) */}
-            <div
-              className="touch-dpad flex items-end gap-2 pointer-events-auto"
-              onPointerDown={handleDpadPointerDown}
-              onPointerMove={handleDpadPointerMove}
-              onPointerUp={handleDpadPointerEnd}
-              onPointerCancel={handleDpadPointerEnd}
-              onContextMenu={(e) => e.preventDefault()}
-            >
-              <button
-                type="button"
-                data-pad-dir="left"
-                data-active={activePad.left}
-                aria-label="Izquierda"
-                className="touch-btn touch-btn-dir flex items-center justify-center text-[#fff8ee]"
-              >
-                <svg viewBox="0 0 12 12" className="w-5 h-5 pointer-events-none" aria-hidden="true">
-                  <path d="M8 1v10L2 6l6-5z" fill="currentColor" />
-                </svg>
-              </button>
-              <button
-                type="button"
-                data-pad-dir="down"
-                data-active={activePad.down}
-                aria-label="Agacharse"
-                className="touch-btn touch-btn-crouch flex flex-col items-center justify-center text-[#9be0ff] gap-0.5"
-              >
-                <svg viewBox="0 0 12 10" className="w-4 h-3.5 pointer-events-none" aria-hidden="true">
-                  <path d="M1 2h10L6 8 1 2z" fill="currentColor" />
-                </svg>
-                <span className="text-[6px] leading-none text-[#fff8ee] pointer-events-none">BAJAR</span>
-              </button>
-              <button
-                type="button"
-                data-pad-dir="right"
-                data-active={activePad.right}
-                aria-label="Derecha"
-                className="touch-btn touch-btn-dir flex items-center justify-center text-[#fff8ee]"
-              >
-                <svg viewBox="0 0 12 12" className="w-5 h-5 pointer-events-none" aria-hidden="true">
-                  <path d="M4 1v10l6-5-6-5z" fill="currentColor" />
-                </svg>
-              </button>
-            </div>
+            {/* Left thumb: Smooth analog-style Virtual Joystick (Izquierda, Derecha, Abajo) */}
+            <VirtualJoystick
+              onChange={handleJoystickChange}
+              resetSignal={`${isPlaying}-${touchMode}`}
+            />
 
             {/* Right thumb: Big responsive Jump action button */}
             <button
               type="button"
-              data-active={activePad.jump}
+              data-active={activeJump}
               aria-label="Saltar"
               onPointerDown={handleJumpPointerDown}
               onPointerUp={handleJumpPointerEnd}
