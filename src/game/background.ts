@@ -90,14 +90,14 @@ function drawMiniTreeGreen(ctx: CanvasRenderingContext2D, x: number, y: number, 
 }
 
 const THEME_BG_URLS: Record<LevelTheme, string> = {
-  sunset: '/assets/aistudio/Gemini_Generated_Image__16__5f94708d.jpeg',
-  golden: '/assets/aistudio/Gemini_Generated_Image__17__4b6e1d30.jpeg',
-  twilight: '/assets/aistudio/Gemini_Generated_Image__18__134a6a41.jpeg',
-  caminito: '/assets/aistudio/Gemini_Generated_Image__19__2f5185a2.jpeg',
-  morning: '/assets/aistudio/Gemini_Generated_Image__20__bb24419d.jpeg',
-  river: '/assets/aistudio/Gemini_Generated_Image__21__38e3c863.jpeg',
-  monumental: '/assets/aistudio/Gemini_Generated_Image__23__092a6b51.jpeg',
-  finale: '/assets/aistudio/Gemini_Generated_Image__22__3dcb4ba8.jpeg',
+  sunset: './assets/aistudio/Gemini_Generated_Image__16__5f94708d.jpeg',
+  golden: './assets/aistudio/Gemini_Generated_Image__17__4b6e1d30.jpeg',
+  twilight: './assets/aistudio/Gemini_Generated_Image__18__134a6a41.jpeg',
+  caminito: './assets/aistudio/Gemini_Generated_Image__19__2f5185a2.jpeg',
+  morning: './assets/aistudio/Gemini_Generated_Image__20__bb24419d.jpeg',
+  river: './assets/aistudio/Gemini_Generated_Image__21__38e3c863.jpeg',
+  monumental: './assets/aistudio/Gemini_Generated_Image__23__092a6b51.jpeg',
+  finale: './assets/aistudio/Gemini_Generated_Image__22__3dcb4ba8.jpeg',
 };
 
 const THEME_HORIZON_OFFSET: Record<LevelTheme, number> = {

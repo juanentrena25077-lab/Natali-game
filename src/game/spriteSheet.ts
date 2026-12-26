@@ -34,20 +34,20 @@ export interface JuanFullSpriteSet {
 
 export type FullCharacterSpriteSet = JuanFullSpriteSet;
 
-const NATALI_SHEET_URL = '/assets/aistudio/Gemini_Generated_Image__1__e6bcf8f5.jpeg';
-const HERO_SHEET_URL = '/src/assets/images/hero_sprite_sheet_1798276103160.jpg';
+const NATALI_SHEET_URL = './assets/aistudio/Gemini_Generated_Image__1__e6bcf8f5.jpeg';
+const HERO_SHEET_URL = './src/assets/images/hero_sprite_sheet_1798276103160.jpg';
 
 // Juan's 4 attached multi-frame animation sprite sheets (18 poses total)
-const JUAN_RUN_URL = '/assets/aistudio/Gemini_Generated_Image__11__ef9cc849.jpeg';
-const JUAN_STATES_URL = '/assets/aistudio/Gemini_Generated_Image__9__b5324dc1.jpeg';
-const JUAN_CELEBRATE_URL = '/assets/aistudio/Gemini_Generated_Image__10__9e1342ed.jpeg';
-const JUAN_JUMP_URL = '/assets/aistudio/Gemini_Generated_Image__8__954b45ed.jpeg';
+const JUAN_RUN_URL = './assets/aistudio/Gemini_Generated_Image__11__ef9cc849.jpeg';
+const JUAN_STATES_URL = './assets/aistudio/Gemini_Generated_Image__9__b5324dc1.jpeg';
+const JUAN_CELEBRATE_URL = './assets/aistudio/Gemini_Generated_Image__10__9e1342ed.jpeg';
+const JUAN_JUMP_URL = './assets/aistudio/Gemini_Generated_Image__8__954b45ed.jpeg';
 
 // Natalia's 4 attached multi-frame animation sprite sheets (18 poses total)
-const NATALIA_RUN_URL = '/assets/aistudio/Gemini_Generated_Image__12__eed0f579.jpeg';
-const NATALIA_STATES_URL = '/assets/aistudio/Gemini_Generated_Image__14__57a16b45.jpeg';
-const NATALIA_CELEBRATE_URL = '/assets/aistudio/Gemini_Generated_Image__15__5b040904.jpeg';
-const NATALIA_JUMP_URL = '/assets/aistudio/Gemini_Generated_Image__13__7cbe1f7f.jpeg';
+const NATALIA_RUN_URL = './assets/aistudio/Gemini_Generated_Image__12__eed0f579.jpeg';
+const NATALIA_STATES_URL = './assets/aistudio/Gemini_Generated_Image__14__57a16b45.jpeg';
+const NATALIA_CELEBRATE_URL = './assets/aistudio/Gemini_Generated_Image__15__5b040904.jpeg';
+const NATALIA_JUMP_URL = './assets/aistudio/Gemini_Generated_Image__13__7cbe1f7f.jpeg';
 
 const POSE_ORDER: AnimatedPose[] = ['idle', 'run1', 'run2', 'jump', 'celebrate'];
 

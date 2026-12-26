@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Heart, RotateCcw, Volume2, VolumeX } from 'lucide-react';
 
-export const FINALE_VIDEO_URL = '/assets/aistudio/gemini_generated_video__1__13c9b833.mp4';
+export const FINALE_VIDEO_URL = './assets/aistudio/gemini_generated_video__1__13c9b833.mp4';
 
 interface FinaleVideoModalProps {
   onContinue: () => void;
