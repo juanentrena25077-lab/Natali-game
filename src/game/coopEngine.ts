@@ -1,3 +1,4 @@
+import { isMobileViewport, loadImageSafely } from './assetUrl';
 import { RetroAudio } from './audio';
 import {
   applyHandHoldTether,
@@ -229,8 +230,16 @@ export class CoopCupheadEngine {
   private spriteVfx: SpriteVfx[] = [];
 
   private bgImages = new Map<string, HTMLImageElement>();
+  private bgReady = new Set<string>();
   private mapImg: HTMLImageElement | null = null;
+  private mapImgReady = false;
   private palomonImgs = new Map<PalomonSpriteKey, HTMLImageElement>();
+  private readySprites = new Set<PalomonSpriteKey>();
+  private queuedSprites = new Set<PalomonSpriteKey>();
+  private spriteQueue: PalomonSpriteKey[] = [];
+  private activeSpriteLoads = 0;
+  private supportsCtxFilter = false;
+  private destroyed = false;
   private keys: InputState = { left: false, right: false, up: false, down: false, jump: false, attack: false };
   private touch: InputState = { left: false, right: false, up: false, down: false, jump: false, attack: false };
 
@@ -259,16 +268,20 @@ export class CoopCupheadEngine {
     this.ctx = ctx;
     this.ctx.setTransform(SPRITE_SCALE, 0, 0, SPRITE_SCALE, 0, 0);
     this.ctx.imageSmoothingEnabled = false;
+    this.supportsCtxFilter = typeof ctx.filter === 'string';
 
     this.session = session;
     this.role = role;
     this.onHud = onHud;
 
-    void preloadJuanFullSheets();
-    void preloadNataliaFullSheets();
+    // Load 5-frame fallbacks FIRST (smaller/faster on mobile), then full 18-frame sets!
     void preloadHeroSpriteSheet();
     void preloadNataliSpriteSheet();
-    COOP_BOSSES.forEach((b) => this.preloadBg(b.bgUrl));
+    void preloadJuanFullSheets();
+    void preloadNataliaFullSheets();
+    if (!isMobileViewport()) {
+      COOP_BOSSES.forEach((b) => this.preloadBg(b.bgUrl));
+    }
     this.preloadMapAndBossAssets();
 
     this.session.onMessage((msg) => this.handleNetMessage(msg));
@@ -293,30 +306,180 @@ export class CoopCupheadEngine {
 
   private preloadBg(url: string): void {
     if (typeof Image === 'undefined' || this.bgImages.has(url)) return;
-    const img = new Image();
-    img.decoding = 'async';
-    img.src = url;
-    this.bgImages.set(url, img);
+    const img = loadImageSafely(
+      url,
+      (ready) => {
+        if (this.destroyed) return;
+        this.bgImages.set(url, ready);
+        this.bgReady.add(url);
+      },
+      () => {
+        this.bgImages.delete(url);
+      },
+      2,
+    );
+    if (img) {
+      this.bgImages.set(url, img);
+    }
+  }
+
+  private loadSpriteKey(key: PalomonSpriteKey): void {
+    if (this.destroyed || this.readySprites.has(key) || this.palomonImgs.has(key)) {
+      this.activeSpriteLoads = Math.max(0, this.activeSpriteLoads - 1);
+      this.pumpSpriteQueue();
+      return;
+    }
+    const img = loadImageSafely(
+      PALOMON_SPRITE_URLS[key],
+      (ready) => {
+        if (this.destroyed) return;
+        this.palomonImgs.set(key, ready);
+        this.readySprites.add(key);
+        this.activeSpriteLoads = Math.max(0, this.activeSpriteLoads - 1);
+        this.pumpSpriteQueue();
+      },
+      () => {
+        this.palomonImgs.delete(key);
+        this.queuedSprites.delete(key);
+        this.activeSpriteLoads = Math.max(0, this.activeSpriteLoads - 1);
+        this.pumpSpriteQueue();
+      },
+      2,
+    );
+    if (img) {
+      this.palomonImgs.set(key, img);
+    } else {
+      this.activeSpriteLoads = Math.max(0, this.activeSpriteLoads - 1);
+      this.pumpSpriteQueue();
+    }
+  }
+
+  private pumpSpriteQueue(): void {
+    if (this.destroyed) return;
+    const maxConcurrent = isMobileViewport() ? 4 : 8;
+    while (this.activeSpriteLoads < maxConcurrent && this.spriteQueue.length > 0) {
+      const next = this.spriteQueue.shift()!;
+      if (this.readySprites.has(next) || this.palomonImgs.has(next)) continue;
+      this.activeSpriteLoads += 1;
+      this.loadSpriteKey(next);
+    }
+  }
+
+  private enqueueSprites(keys: PalomonSpriteKey[], front = false): void {
+    const ordered = front ? [...keys].reverse() : keys;
+    for (const key of ordered) {
+      if (this.readySprites.has(key) || this.palomonImgs.has(key)) continue;
+      if (this.queuedSprites.has(key)) {
+        if (front) {
+          const idx = this.spriteQueue.indexOf(key);
+          if (idx > 0) {
+            this.spriteQueue.splice(idx, 1);
+            this.spriteQueue.unshift(key);
+          }
+        }
+        continue;
+      }
+      this.queuedSprites.add(key);
+      if (front) this.spriteQueue.unshift(key);
+      else this.spriteQueue.push(key);
+    }
+    this.pumpSpriteQueue();
+  }
+
+  private prioritizeBossAssets(boss: CoopBossDef): void {
+    this.preloadBg(boss.bgUrl);
+    const keys: PalomonSpriteKey[] =
+      boss.id === 'palomon'
+        ? [
+            'idle1',
+            'idle2',
+            'telegraph',
+            'volley',
+            'swoop',
+            'enraged',
+            'hurt',
+            'ko',
+            'feather',
+            'featherP2',
+            'crumb',
+            'burst',
+            'spark',
+            'crown',
+          ]
+        : boss.id === 'carpincho'
+          ? [
+              'carpIdle1',
+              'carpIdle2',
+              'carpTelegraph',
+              'carpVolley',
+              'carpCharge',
+              'carpEnraged',
+              'carpHurt',
+              'carpKo',
+              'mateShot',
+              'steamShot',
+              'mateBurst',
+              'carpSpark',
+              'carpTrophy',
+            ]
+          : [
+              'termoIdle1',
+              'termoIdle2',
+              'termoTelegraph',
+              'termoVolley',
+              'termoSteamAttack',
+              'termoEnraged',
+              'termoHurt',
+              'termoKo',
+              'termoCork',
+              'termoSteam',
+              'termoRing',
+              'termoBurst',
+              'termoSpark',
+              'termoMedal',
+            ];
+    this.enqueueSprites(keys, true);
   }
 
   private preloadMapAndBossAssets(): void {
     if (typeof Image === 'undefined') return;
-    const mapImg = new Image();
-    mapImg.decoding = 'async';
-    mapImg.src = COOP_MAP_URL;
-    this.mapImg = mapImg;
+    this.mapImg = loadImageSafely(
+      COOP_MAP_URL,
+      (ready) => {
+        if (this.destroyed) return;
+        this.mapImg = ready;
+        this.mapImgReady = true;
+      },
+      undefined,
+      2,
+    );
 
-    (Object.keys(PALOMON_SPRITE_URLS) as PalomonSpriteKey[]).forEach((key) => {
-      const img = new Image();
-      img.decoding = 'async';
-      img.src = PALOMON_SPRITE_URLS[key];
-      this.palomonImgs.set(key, img);
-    });
+    const priority: PalomonSpriteKey[] = [
+      'crown',
+      'carpTrophy',
+      'termoMedal',
+      'p1Shot',
+      'p1Impact',
+      'p2Shot',
+      'p2Impact',
+    ];
+    const allKeys = Object.keys(PALOMON_SPRITE_URLS) as PalomonSpriteKey[];
+    const rest = allKeys.filter((k) => !priority.includes(k));
+    this.enqueueSprites(priority, true);
+    this.enqueueSprites(rest, false);
   }
 
   private getReadySprite(key: PalomonSpriteKey): HTMLImageElement | null {
+    if (!this.readySprites.has(key)) {
+      const img = this.palomonImgs.get(key);
+      if (img && img.complete && img.naturalWidth > 0 && img.naturalHeight > 0) {
+        this.readySprites.add(key);
+        return img;
+      }
+      return null;
+    }
     const img = this.palomonImgs.get(key);
-    return img && img.complete && img.naturalWidth > 0 ? img : null;
+    return img && img.naturalWidth > 0 && img.naturalHeight > 0 ? img : null;
   }
 
   private spawnSpriteVfx(key: SpriteVfx['key'], x: number, y: number, size: number, maxLife = 0.24): void {
@@ -467,6 +630,7 @@ export class CoopCupheadEngine {
     this.p2 = defaultPlayer(102);
     this.handTension = 0;
     this.boss = defaultBoss(def.id);
+    this.prioritizeBossAssets(def);
     this.shots = [];
     this.particles = [];
     this.spriteVfx = [];
@@ -1309,7 +1473,11 @@ export class CoopCupheadEngine {
     ctx.fillRect(0, 0, MAP_W, MAP_H);
 
     // Draw custom Buenos Aires Cuphead-style island map!
-    if (this.mapImg && this.mapImg.complete && this.mapImg.naturalWidth > 0) {
+    if (
+      this.mapImg &&
+      (this.mapImgReady || (this.mapImg.complete && this.mapImg.naturalWidth > 0)) &&
+      this.mapImg.naturalWidth > 0
+    ) {
       ctx.save();
       ctx.imageSmoothingEnabled = true;
       ctx.drawImage(this.mapImg, 0, 0, this.mapImg.naturalWidth, this.mapImg.naturalHeight, 0, 0, MAP_W, MAP_H);
@@ -1513,9 +1681,13 @@ export class CoopCupheadEngine {
   private renderBossArena(ctx: CanvasRenderingContext2D): void {
     // Background landmark image
     const bg = this.activeBossDef ? this.bgImages.get(this.activeBossDef.bgUrl) : null;
+    const bgReady = this.activeBossDef
+      ? this.bgReady.has(this.activeBossDef.bgUrl) ||
+        Boolean(bg && bg.complete && bg.naturalWidth > 0)
+      : false;
     ctx.fillStyle = '#23192d';
     ctx.fillRect(0, 0, ARENA_W, ARENA_H);
-    if (bg && bg.complete && bg.naturalWidth > 0) {
+    if (bg && bgReady && bg.naturalWidth > 0) {
       ctx.save();
       ctx.imageSmoothingEnabled = true;
       ctx.drawImage(bg, 0, 0, bg.naturalWidth, bg.naturalHeight, 0, -24, ARENA_W, 270);
@@ -1784,14 +1956,15 @@ export class CoopCupheadEngine {
         }
         if (isHit) {
           ctx.translate(1.5, -0.75);
-          ctx.filter = 'brightness(1.4)';
+          if (this.supportsCtxFilter) ctx.filter = 'brightness(1.4)';
+          else ctx.globalAlpha = 0.78;
         }
         const targetH = b.state === 'swoop' ? 56 : 70;
         const targetW = (sprite.naturalWidth / sprite.naturalHeight) * targetH;
         // Subtle Phase 2 crimson aura behind Palomón
         if (b.phase === 2 && b.state !== 'ko') {
           ctx.save();
-          ctx.filter = 'none';
+          if (this.supportsCtxFilter) ctx.filter = 'none';
           ctx.globalAlpha = 0.25 + Math.sin(this.elapsed * 14) * 0.12;
           ctx.fillStyle = '#ff4d6d';
           ctx.beginPath();
@@ -1837,7 +2010,8 @@ export class CoopCupheadEngine {
         }
         if (isHit) {
           ctx.translate(1.5, -0.5);
-          ctx.filter = 'brightness(1.38)';
+          if (this.supportsCtxFilter) ctx.filter = 'brightness(1.38)';
+          else ctx.globalAlpha = 0.78;
         }
         const targetH = b.state === 'ko' ? 50 : b.state === 'charge' ? 56 : 70;
         const targetW = (sprite.naturalWidth / sprite.naturalHeight) * targetH;
@@ -1880,14 +2054,15 @@ export class CoopCupheadEngine {
       if (sprite) {
         if (isHit) {
           ctx.translate(1.5, -0.5);
-          ctx.filter = 'brightness(1.38)';
+          if (this.supportsCtxFilter) ctx.filter = 'brightness(1.38)';
+          else ctx.globalAlpha = 0.78;
         }
         const targetH = b.state === 'ko' ? 58 : b.state === 'enraged' ? 76 : 74;
         const targetW = (sprite.naturalWidth / sprite.naturalHeight) * targetH;
         // Subtle Phase 2 red energy glow behind Termo Supremo
         if (b.phase === 2 && b.state !== 'ko') {
           ctx.save();
-          ctx.filter = 'none';
+          if (this.supportsCtxFilter) ctx.filter = 'none';
           ctx.globalAlpha = 0.22 + Math.sin(this.elapsed * 14) * 0.1;
           ctx.fillStyle = '#ff2b4a';
           ctx.beginPath();
@@ -1918,7 +2093,7 @@ export class CoopCupheadEngine {
     }
 
     if (b.state === 'telegraph') {
-      ctx.filter = 'none';
+      if (this.supportsCtxFilter) ctx.filter = 'none';
       ctx.strokeStyle = '#ffd54a';
       ctx.lineWidth = 2;
       ctx.globalAlpha = 0.65;
@@ -1930,6 +2105,8 @@ export class CoopCupheadEngine {
   }
 
   public destroy(): void {
+    this.destroyed = true;
+    this.spriteQueue = [];
     if (this.rafId !== null) {
       cancelAnimationFrame(this.rafId);
       this.rafId = null;

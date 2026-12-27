@@ -15,6 +15,7 @@ import { generateBuenosAiresLevel } from './level';
 import { applyShopPurchase, canBuyShopItem, createEmptyPowerUps } from './shop';
 import { createDefaultSave, normalizeSavedState } from './storage';
 import { resolveJoystickDirs } from '../components/VirtualJoystick';
+import { resolveAssetUrl } from './assetUrl';
 import {
   applyHandHoldTether,
   ARENA_HAND_HOLD,
@@ -393,4 +394,23 @@ test('Co-op hand-hold tether relaxes inside restLen, pulls on stretch, and tugs 
   assert.equal(jumpTug.tension, 1);
   assert.equal(jumpTug.y < 195, true);
   assert.equal(jumpTug.vy < 0, true);
+});
+
+test('Asset URL resolver handles root URLs, subpaths without trailing slash, and absolute URLs', () => {
+  assert.equal(
+    resolveAssetUrl('./assets/coop/palomon-idle1.png', 'https://example.run.app/'),
+    'https://example.run.app/assets/coop/palomon-idle1.png',
+  );
+  assert.equal(
+    resolveAssetUrl('./assets/coop/ba-coop-map.jpg', 'https://user.github.io/mi-juego'),
+    'https://user.github.io/mi-juego/assets/coop/ba-coop-map.jpg',
+  );
+  assert.equal(
+    resolveAssetUrl('./assets/coop/termo-ko.png', 'https://user.github.io/mi-juego/index.html?x=1'),
+    'https://user.github.io/mi-juego/assets/coop/termo-ko.png',
+  );
+  assert.equal(
+    resolveAssetUrl('https://cdn.example.com/sprite.png', 'https://user.github.io/mi-juego/'),
+    'https://cdn.example.com/sprite.png',
+  );
 });

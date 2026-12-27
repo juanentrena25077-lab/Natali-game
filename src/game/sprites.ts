@@ -662,25 +662,27 @@ export function drawPlayer(
       frame = blinkCycle > 3.22 ? fullSet.states[1] : fullSet.states[0];
     }
 
-    ctx.save();
-    ctx.translate(centerX, bottomY + extraBob);
-    ctx.scale(facing * scaleX, scaleY);
-    if (!inAir) {
-      ctx.beginPath();
-      ctx.ellipse(0, 0.2 - extraBob, state === 'crouch' ? 11.5 : 10, 2.2, 0, 0, Math.PI * 2);
-      ctx.fillStyle = 'rgba(30, 20, 38, 0.30)';
-      ctx.fill();
+    if (frame && frame.width > 0 && frame.height > 0) {
+      ctx.save();
+      ctx.translate(centerX, bottomY + extraBob);
+      ctx.scale(facing * scaleX, scaleY);
+      if (!inAir) {
+        ctx.beginPath();
+        ctx.ellipse(0, 0.2 - extraBob, state === 'crouch' ? 11.5 : 10, 2.2, 0, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(30, 20, 38, 0.30)';
+        ctx.fill();
+      }
+      if (hitFlash) {
+        ctx.globalAlpha = 0.72;
+      }
+      const drawW = frame.width / SPRITE_SCALE;
+      const drawH = frame.height / SPRITE_SCALE;
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(frame, -drawW * 0.5, -drawH, drawW, drawH);
+      ctx.restore();
+      return;
     }
-    if (hitFlash) {
-      ctx.globalAlpha = 0.72;
-    }
-    const drawW = frame.width / SPRITE_SCALE;
-    const drawH = frame.height / SPRITE_SCALE;
-    ctx.imageSmoothingEnabled = true;
-    ctx.imageSmoothingQuality = 'high';
-    ctx.drawImage(frame, -drawW * 0.5, -drawH, drawW, drawH);
-    ctx.restore();
-    return;
   }
 
   // Fallback 5-frame sprite sheets while the full 4-sheet sets decode
@@ -696,25 +698,27 @@ export function drawPlayer(
     const crouchX = state === 'crouch' ? 1.14 : 1;
     const crouchY = state === 'crouch' ? 0.68 : 1;
     const runBob = state === 'run1' ? -1.4 : state === 'run2' ? 0.4 : 0;
-    ctx.save();
-    ctx.translate(centerX, bottomY + runBob);
-    ctx.scale(facing * scaleX * crouchX, scaleY * crouchY);
-    if (state !== 'jump' && state !== 'fall') {
-      ctx.beginPath();
-      ctx.ellipse(0, 0.2 - runBob, state === 'crouch' ? 11.5 : 10, 2.2, 0, 0, Math.PI * 2);
-      ctx.fillStyle = 'rgba(30, 20, 38, 0.30)';
-      ctx.fill();
+    if (frame && frame.width > 0 && frame.height > 0) {
+      ctx.save();
+      ctx.translate(centerX, bottomY + runBob);
+      ctx.scale(facing * scaleX * crouchX, scaleY * crouchY);
+      if (state !== 'jump' && state !== 'fall') {
+        ctx.beginPath();
+        ctx.ellipse(0, 0.2 - runBob, state === 'crouch' ? 11.5 : 10, 2.2, 0, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(30, 20, 38, 0.30)';
+        ctx.fill();
+      }
+      if (hitFlash) {
+        ctx.globalAlpha = 0.72;
+      }
+      const drawW = frame.width / SPRITE_SCALE;
+      const drawH = frame.height / SPRITE_SCALE;
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(frame, -drawW * 0.5, -drawH, drawW, drawH);
+      ctx.restore();
+      return;
     }
-    if (hitFlash) {
-      ctx.globalAlpha = 0.72;
-    }
-    const drawW = frame.width / SPRITE_SCALE;
-    const drawH = frame.height / SPRITE_SCALE;
-    ctx.imageSmoothingEnabled = true;
-    ctx.imageSmoothingQuality = 'high';
-    ctx.drawImage(frame, -drawW * 0.5, -drawH, drawW, drawH);
-    ctx.restore();
-    return;
   }
 
   drawAnimatedBeardedPlayer(ctx, centerX, bottomY, facing, state, scaleX, scaleY, hitFlash, time);
@@ -756,20 +760,22 @@ export function drawNatali(
       }
     }
 
-    const drawW = frame.width / SPRITE_SCALE;
-    const drawH = frame.height / SPRITE_SCALE;
-    ctx.save();
-    ctx.translate(Math.floor(centerX), Math.floor(bottomY + extraBob));
-    ctx.beginPath();
-    ctx.ellipse(0, 0.2 - extraBob, 10, 2.2, 0, 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(30, 20, 38, 0.30)';
-    ctx.fill();
-    ctx.imageSmoothingEnabled = true;
-    ctx.imageSmoothingQuality = 'high';
-    ctx.scale(-1, 1);
-    ctx.drawImage(frame, -drawW * 0.5, -drawH, drawW, drawH);
-    ctx.restore();
-    return;
+    if (frame && frame.width > 0 && frame.height > 0) {
+      const drawW = frame.width / SPRITE_SCALE;
+      const drawH = frame.height / SPRITE_SCALE;
+      ctx.save();
+      ctx.translate(Math.floor(centerX), Math.floor(bottomY + extraBob));
+      ctx.beginPath();
+      ctx.ellipse(0, 0.2 - extraBob, 10, 2.2, 0, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(30, 20, 38, 0.30)';
+      ctx.fill();
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+      ctx.scale(-1, 1);
+      ctx.drawImage(frame, -drawW * 0.5, -drawH, drawW, drawH);
+      ctx.restore();
+      return;
+    }
   }
 
   const sheet = partnerSkin === 'hero' ? getLoadedHeroSheet() : getLoadedNataliSheet();
@@ -780,21 +786,23 @@ export function drawNatali(
   if (sheet && sheet.ready) {
     const pose = celebrating ? 'celebrate' : bounce > 1 ? 'jump' : 'idle';
     const frame = sheet.frames[pose];
-    const drawW = frame.width / SPRITE_SCALE;
-    const drawH = frame.height / SPRITE_SCALE;
-    ctx.save();
-    ctx.translate(Math.floor(centerX), Math.floor(bottomY));
-    ctx.beginPath();
-    ctx.ellipse(0, 0.2, 10, 2.2, 0, 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(30, 20, 38, 0.30)';
-    ctx.fill();
-    ctx.imageSmoothingEnabled = true;
-    ctx.imageSmoothingQuality = 'high';
-    // Mirror slightly to face the incoming player during idle/celebration
-    ctx.scale(-1, 1);
-    ctx.drawImage(frame, -drawW * 0.5, -drawH - bounce * 0.6, drawW, drawH);
-    ctx.restore();
-    return;
+    if (frame && frame.width > 0 && frame.height > 0) {
+      const drawW = frame.width / SPRITE_SCALE;
+      const drawH = frame.height / SPRITE_SCALE;
+      ctx.save();
+      ctx.translate(Math.floor(centerX), Math.floor(bottomY));
+      ctx.beginPath();
+      ctx.ellipse(0, 0.2, 10, 2.2, 0, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(30, 20, 38, 0.30)';
+      ctx.fill();
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+      // Mirror slightly to face the incoming player during idle/celebration
+      ctx.scale(-1, 1);
+      ctx.drawImage(frame, -drawW * 0.5, -drawH - bounce * 0.6, drawW, drawH);
+      ctx.restore();
+      return;
+    }
   }
 
   // Smooth rounded fallback while image decodes

@@ -10,6 +10,8 @@
  * standing height, while keeping floating heart sparkles attached to their frame.
  */
 
+import { loadImageSafely } from './assetUrl';
+
 export type AnimatedPose = 'idle' | 'run1' | 'run2' | 'jump' | 'celebrate';
 
 /** Offscreen sprite resolution multiplier matching the 2x (960x540) HiDPI canvas buffer. */
@@ -255,6 +257,8 @@ function renderBoxToCanvas(
     nctx.imageSmoothingEnabled = true;
     nctx.imageSmoothingQuality = 'high';
     nctx.drawImage(cur, 0, 0, curW, curH, 0, 0, nextW, nextH);
+    cur.width = 0;
+    cur.height = 0;
     cur = next;
     curW = nextW;
     curH = nextH;
@@ -264,6 +268,8 @@ function renderBoxToCanvas(
   octx.imageSmoothingEnabled = true;
   octx.imageSmoothingQuality = 'high';
   octx.drawImage(cur, 0, 0, curW, curH, 0, 0, outW, outH);
+  cur.width = 0;
+  cur.height = 0;
   return out;
 }
 
@@ -351,6 +357,18 @@ function findHorizontalSpans(
   ]);
 }
 
+// Serialize sprite-sheet decoding so mobile Safari/Android never spikes canvas RAM
+// with 8-10 simultaneous full-resolution offscreen canvases + flood-fill buffers.
+let decodeChain: Promise<unknown> = Promise.resolve();
+function enqueueDecode<T>(task: () => Promise<T>): Promise<T> {
+  const next = decodeChain.then(task, task);
+  decodeChain = next.then(
+    () => undefined,
+    () => undefined,
+  );
+  return next;
+}
+
 function loadHorizontalSheet(
   url: string,
   expectedCount: number,
@@ -359,40 +377,57 @@ function loadHorizontalSheet(
   mergeGapPx: number,
   smoothScale: boolean,
 ): Promise<HTMLCanvasElement[] | null> {
-  return new Promise((resolve) => {
-    const img = new Image();
-    img.crossOrigin = 'anonymous';
-    img.onload = () => {
-      try {
-        const w = img.naturalWidth;
-        const h = img.naturalHeight;
-        const workScale = Math.min(1, maxWorkW / w);
-        const sw = Math.round(w * workScale);
-        const sh = Math.round(h * workScale);
+  return enqueueDecode(
+    () =>
+      new Promise((resolve) => {
+        const started = loadImageSafely(
+          url,
+          (img) => {
+            let tmp: HTMLCanvasElement | null = null;
+            try {
+              const w = img.naturalWidth;
+              const h = img.naturalHeight;
+              const workScale = Math.min(1, maxWorkW / Math.max(1, w));
+              const sw = Math.max(1, Math.round(w * workScale));
+              const sh = Math.max(1, Math.round(h * workScale));
 
-        const tmp = document.createElement('canvas');
-        tmp.width = sw;
-        tmp.height = sh;
-        const tctx = tmp.getContext('2d', { willReadFrequently: true })!;
-        tctx.drawImage(img, 0, 0, sw, sh);
+              tmp = document.createElement('canvas');
+              tmp.width = sw;
+              tmp.height = sh;
+              const tctx = tmp.getContext('2d', { willReadFrequently: true });
+              if (!tctx) {
+                resolve(null);
+                return;
+              }
+              tctx.drawImage(img, 0, 0, sw, sh);
 
-        const isBg = removeBackgroundFloodFill(tctx, sw, sh);
-        const spans = findHorizontalSpans(isBg, sw, sh, expectedCount, mergeGapPx, 14);
-        const boxes = spans.map(([x0, x1]) => measureSpanBox(isBg, sw, x0, x1, sh));
+              const isBg = removeBackgroundFloodFill(tctx, sw, sh);
+              const spans = findHorizontalSpans(isBg, sw, sh, expectedCount, mergeGapPx, 10);
+              const boxes = spans.map(([x0, x1]) => measureSpanBox(isBg, sw, x0, x1, sh));
 
-        // Shared sheet-wide scale keeps crouch/anticipation/land truly proportional!
-        const maxCropH = Math.max(1, ...boxes.map((b) => (b.empty ? 0 : b.cropH)));
-        const sharedScale = targetMaxH / maxCropH;
+              // Shared sheet-wide scale keeps crouch/anticipation/land truly proportional!
+              const maxCropH = Math.max(1, ...boxes.map((b) => (b.empty ? 0 : b.cropH)));
+              const sharedScale = targetMaxH / maxCropH;
 
-        const frames = boxes.map((box) => renderBoxToCanvas(tmp, box, sharedScale, smoothScale));
-        resolve(frames);
-      } catch {
-        resolve(null);
-      }
-    };
-    img.onerror = () => resolve(null);
-    img.src = url;
-  });
+              const frames = boxes.map((box) =>
+                renderBoxToCanvas(tmp!, box, sharedScale, smoothScale),
+              );
+              resolve(frames);
+            } catch {
+              resolve(null);
+            } finally {
+              if (tmp) {
+                tmp.width = 0;
+                tmp.height = 0;
+              }
+            }
+          },
+          () => resolve(null),
+          2,
+        );
+        if (!started) resolve(null);
+      }),
+  );
 }
 
 function createFiveFrameSheetLoader(url: string) {
@@ -405,44 +440,67 @@ function createFiveFrameSheetLoader(url: string) {
     if (cached) return Promise.resolve(cached);
     if (promise) return promise;
 
-    promise = new Promise((resolve) => {
-      const img = new Image();
-      img.crossOrigin = 'anonymous';
-      img.onload = () => {
-        try {
-          const w = img.naturalWidth;
-          const h = img.naturalHeight;
-          const scale = Math.min(1, 1408 / w);
-          const sw = Math.round(w * scale);
-          const sh = Math.round(h * scale);
+    promise = enqueueDecode(
+      () =>
+        new Promise<SlicedSpriteSheet | null>((resolve) => {
+          const started = loadImageSafely(
+            url,
+            (img) => {
+              let tmp: HTMLCanvasElement | null = null;
+              try {
+                const w = img.naturalWidth;
+                const h = img.naturalHeight;
+                const scale = Math.min(1, 960 / Math.max(1, w));
+                const sw = Math.max(1, Math.round(w * scale));
+                const sh = Math.max(1, Math.round(h * scale));
 
-          const tmp = document.createElement('canvas');
-          tmp.width = sw;
-          tmp.height = sh;
-          const tctx = tmp.getContext('2d', { willReadFrequently: true })!;
-          tctx.drawImage(img, 0, 0, sw, sh);
+                tmp = document.createElement('canvas');
+                tmp.width = sw;
+                tmp.height = sh;
+                const tctx = tmp.getContext('2d', { willReadFrequently: true });
+                if (!tctx) {
+                  promise = null;
+                  resolve(null);
+                  return;
+                }
+                tctx.drawImage(img, 0, 0, sw, sh);
 
-          const isBg = removeBackgroundFloodFill(tctx, sw, sh);
-          const finalSpans = findHorizontalSpans(isBg, sw, sh, 5, 8, 18);
+                const isBg = removeBackgroundFloodFill(tctx, sw, sh);
+                const finalSpans = findHorizontalSpans(isBg, sw, sh, 5, 8, 12);
 
-          const frames = {} as Record<AnimatedPose, HTMLCanvasElement>;
-          POSE_ORDER.forEach((pose, idx) => {
-            const [x0, x1] = finalSpans[idx];
-            const box = measureSpanBox(isBg, sw, x0, x1, sh);
-            const targetH = (pose === 'jump' ? 37 : 34) * SPRITE_SCALE;
-            const frameScale = targetH / Math.max(1, box.cropH);
-            frames[pose] = renderBoxToCanvas(tmp, box, frameScale, true);
-          });
+                const frames = {} as Record<AnimatedPose, HTMLCanvasElement>;
+                POSE_ORDER.forEach((pose, idx) => {
+                  const [x0, x1] = finalSpans[idx];
+                  const box = measureSpanBox(isBg, sw, x0, x1, sh);
+                  const targetH = (pose === 'jump' ? 37 : 34) * SPRITE_SCALE;
+                  const frameScale = targetH / Math.max(1, box.cropH);
+                  frames[pose] = renderBoxToCanvas(tmp!, box, frameScale, true);
+                });
 
-          cached = { ready: true, frames };
-          resolve(cached);
-        } catch {
-          resolve(null);
-        }
-      };
-      img.onerror = () => resolve(null);
-      img.src = url;
-    });
+                cached = { ready: true, frames };
+                resolve(cached);
+              } catch {
+                promise = null;
+                resolve(null);
+              } finally {
+                if (tmp) {
+                  tmp.width = 0;
+                  tmp.height = 0;
+                }
+              }
+            },
+            () => {
+              promise = null;
+              resolve(null);
+            },
+            2,
+          );
+          if (!started) {
+            promise = null;
+            resolve(null);
+          }
+        }),
+    );
 
     return promise;
   };
@@ -479,13 +537,22 @@ function createFullCharacterLoader(urls: {
     if (cached) return Promise.resolve(cached);
     if (promise) return promise;
 
-    promise = Promise.all([
-      loadHorizontalSheet(urls.run, 6, 34 * SPRITE_SCALE, 1600, 8, true),
-      loadHorizontalSheet(urls.jump, 4, 37 * SPRITE_SCALE, 1600, 8, true),
-      loadHorizontalSheet(urls.states, 4, 34 * SPRITE_SCALE, 1600, 8, true),
-      loadHorizontalSheet(urls.celebrate, 4, 37 * SPRITE_SCALE, 1600, 8, true),
-    ]).then(([run, jump, states, rawCelebrate]) => {
-      if (!run || !jump || !states || !rawCelebrate) return null;
+    promise = (async () => {
+      const run = await loadHorizontalSheet(urls.run, 6, 34 * SPRITE_SCALE, 960, 6, true);
+      const jump = await loadHorizontalSheet(urls.jump, 4, 37 * SPRITE_SCALE, 960, 6, true);
+      const states = await loadHorizontalSheet(urls.states, 4, 34 * SPRITE_SCALE, 960, 6, true);
+      const rawCelebrate = await loadHorizontalSheet(
+        urls.celebrate,
+        4,
+        37 * SPRITE_SCALE,
+        960,
+        6,
+        true,
+      );
+      if (!run || !jump || !states || !rawCelebrate) {
+        promise = null;
+        return null;
+      }
       const celebrate = urls.celebrateRemap.map((i) => rawCelebrate[i] ?? rawCelebrate[0]);
       cached = {
         ready: true,
@@ -495,7 +562,7 @@ function createFullCharacterLoader(urls: {
         celebrate,
       };
       return cached;
-    });
+    })();
 
     return promise;
   };

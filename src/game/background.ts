@@ -1,3 +1,4 @@
+import { isMobileViewport, loadImageSafely } from './assetUrl';
 import { INTERNAL_H, INTERNAL_W, LevelTheme } from './types';
 
 function createOffscreen(w: number, h: number): HTMLCanvasElement {
@@ -121,10 +122,15 @@ function downscaleCrispBackground(img: HTMLImageElement, targetW: number, target
     const nw = Math.max(targetW, Math.round(w * 0.5));
     const nh = Math.max(targetH, Math.round(h * 0.5));
     const step = createOffscreen(nw, nh);
-    const sctx = step.getContext('2d')!;
+    const sctx = step.getContext('2d');
+    if (!sctx) break;
     sctx.imageSmoothingEnabled = true;
     sctx.imageSmoothingQuality = 'high';
     sctx.drawImage(src, 0, 0, w, h, 0, 0, nw, nh);
+    if (src instanceof HTMLCanvasElement) {
+      src.width = 0;
+      src.height = 0;
+    }
     src = step;
     w = nw;
     h = nh;
@@ -135,6 +141,10 @@ function downscaleCrispBackground(img: HTMLImageElement, targetW: number, target
   octx.imageSmoothingEnabled = true;
   octx.imageSmoothingQuality = 'high';
   octx.drawImage(src, 0, 0, w, h, 0, 0, targetW, targetH);
+  if (src instanceof HTMLCanvasElement) {
+    src.width = 0;
+    src.height = 0;
+  }
   return out;
 }
 
@@ -190,8 +200,11 @@ export class BuenosAiresBackground {
     this.bakeSky(theme);
     this.bakeFarSkyline();
     this.bakeMidLayer();
-    // Load only the active level immediately; lazily warm others one-by-one so phones boot fast & light!
-    this.preloadQueue = (Object.keys(THEME_BG_URLS) as LevelTheme[]).filter((t) => t !== theme);
+    // Load only the active level immediately; on desktop lazily warm others one-by-one.
+    // On mobile phones skip eager downloads of unused 2.5MB backgrounds to protect RAM/data.
+    this.preloadQueue = isMobileViewport()
+      ? []
+      : (Object.keys(THEME_BG_URLS) as LevelTheme[]).filter((t) => t !== theme);
     this.ensureThemeLoaded(theme, () => this.scheduleNextPreload());
   }
 
@@ -221,18 +234,27 @@ export class BuenosAiresBackground {
     }
     if (this.loadingThemes.has(theme)) return;
     this.loadingThemes.add(theme);
-    const img = new Image();
-    img.decoding = 'async';
-    img.onload = () => {
+    const started = loadImageSafely(
+      THEME_BG_URLS[theme],
+      (img) => {
+        this.loadingThemes.delete(theme);
+        try {
+          this.imageCache.set(theme, downscaleCrispBackground(img, 960, 540));
+        } catch {
+          // Keep procedural sky fallback cleanly on memory error
+        }
+        onDone?.();
+      },
+      () => {
+        this.loadingThemes.delete(theme);
+        onDone?.();
+      },
+      2,
+    );
+    if (!started) {
       this.loadingThemes.delete(theme);
-      this.imageCache.set(theme, downscaleCrispBackground(img, 960, 540));
       onDone?.();
-    };
-    img.onerror = () => {
-      this.loadingThemes.delete(theme);
-      onDone?.();
-    };
-    img.src = THEME_BG_URLS[theme];
+    }
   }
 
   public setTheme(theme: LevelTheme): void {
