@@ -16,6 +16,15 @@ import { applyShopPurchase, canBuyShopItem, createEmptyPowerUps } from './shop';
 import { createDefaultSave, normalizeSavedState } from './storage';
 import { resolveJoystickDirs } from '../components/VirtualJoystick';
 import {
+  circleHitsRect,
+  computeBossPhase,
+  COOP_BOSSES,
+  findNearbyBossNode,
+  generateShortRoomCode,
+  normalizeRoomCode,
+  toPeerId,
+} from './coopCore';
+import {
   getCharacterAbilityBubble,
   getConsumableAbilityGain,
   GROUND_ROW,
@@ -283,13 +292,33 @@ test('Local save state normalizes partial or corrupted data safely', () => {
   assert.equal(clamped.muted, true);
 });
 
-test('Virtual joystick resolves deadzone, left/right, and diagonal crouch accurately', () => {
-  assert.deepEqual(resolveJoystickDirs(0, 0), { left: false, right: false, down: false });
-  assert.deepEqual(resolveJoystickDirs(-0.15, 0.2), { left: false, right: false, down: false });
-  assert.deepEqual(resolveJoystickDirs(-0.8, 0), { left: true, right: false, down: false });
-  assert.deepEqual(resolveJoystickDirs(0.8, 0), { left: false, right: true, down: false });
-  assert.deepEqual(resolveJoystickDirs(0, 0.85), { left: false, right: false, down: true });
-  assert.deepEqual(resolveJoystickDirs(0.6, 0.7), { left: false, right: true, down: true });
+test('Virtual joystick resolves deadzone, left/right, up, and diagonal crouch accurately', () => {
+  assert.deepEqual(resolveJoystickDirs(0, 0), { left: false, right: false, down: false, up: false });
+  assert.deepEqual(resolveJoystickDirs(-0.15, 0.2), { left: false, right: false, down: false, up: false });
+  assert.deepEqual(resolveJoystickDirs(-0.8, 0), { left: true, right: false, down: false, up: false });
+  assert.deepEqual(resolveJoystickDirs(0.8, 0), { left: false, right: true, down: false, up: false });
+  assert.deepEqual(resolveJoystickDirs(0, 0.85), { left: false, right: false, down: true, up: false });
+  assert.deepEqual(resolveJoystickDirs(0, -0.85), { left: false, right: false, down: false, up: true });
+  assert.deepEqual(resolveJoystickDirs(0.6, 0.7), { left: false, right: true, down: true, up: false });
+});
+
+test('Co-op core generates valid room codes, detects nearby boss nodes, phases, and projectile hits', () => {
+  const code = generateShortRoomCode(() => 0);
+  assert.equal(code.length, 5);
+  assert.equal(normalizeRoomCode(' ab-12!cdef '), 'AB12CD');
+  assert.equal(toPeerId('ab-12c'), 'ba-nat-coop-AB12C');
+
+  assert.equal(COOP_BOSSES.length, 3);
+  const palomon = COOP_BOSSES[0];
+  assert.equal(findNearbyBossNode(palomon.mapX + 10, palomon.mapY)?.id, 'palomon');
+  assert.equal(findNearbyBossNode(0, 0), null);
+
+  assert.equal(computeBossPhase(80, 100), 1);
+  assert.equal(computeBossPhase(50, 100), 2);
+  assert.equal(computeBossPhase(10, 100), 2);
+
+  assert.equal(circleHitsRect(10, 10, 5, 12, 8, 20, 20), true);
+  assert.equal(circleHitsRect(0, 0, 4, 12, 8, 20, 20), false);
 });
 
 

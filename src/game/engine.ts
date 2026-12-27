@@ -170,9 +170,17 @@ export class BuenosAiresGameEngine {
   private onHudUpdate: (snap: HudSnapshot) => void;
   private onEndSnapshot: (snap: VictorySnapshot | null) => void;
 
+  private suspended = false;
   private boundKeyDown: (e: KeyboardEvent) => void;
   private boundKeyUp: (e: KeyboardEvent) => void;
   private boundBlur: () => void;
+
+  public setSuspended(suspended: boolean): void {
+    this.suspended = suspended;
+    if (!suspended) {
+      this.lastTs = performance.now();
+    }
+  }
   private boundVis: () => void;
 
   constructor(
@@ -671,6 +679,11 @@ export class BuenosAiresGameEngine {
   }
 
   private loop = (ts: number): void => {
+    if (this.suspended) {
+      this.lastTs = ts;
+      this.rafId = requestAnimationFrame(this.loop);
+      return;
+    }
     const rawDt = (ts - this.lastTs) / 1000;
     this.lastTs = ts;
     const dt = clamp(rawDt, 0, PHYSICS.maxDt);

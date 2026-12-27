@@ -11,14 +11,19 @@ import {
   Shield,
   ShoppingBag,
   Sparkles,
+  Users,
   Volume2,
   VolumeX,
   Zap,
 } from 'lucide-react';
+import { CoopCupheadView } from './components/CoopCupheadView';
+import { CoopModal } from './components/CoopModal';
 import { FinaleVideoModal } from './components/FinaleVideoModal';
 import { KioscoShop } from './components/KioscoShop';
 import { JoystickDirs, VirtualJoystick } from './components/VirtualJoystick';
 import { WorldPlanetMap } from './components/WorldPlanetMap';
+import { CoopRole } from './game/coopCore';
+import { CoopNetStatus, CoopPeerSession } from './game/coopNet';
 import { BuenosAiresGameEngine } from './game/engine';
 import { createEmptyPowerUps } from './game/shop';
 import { HudSnapshot, MAX_TIME, START_LIVES, VictorySnapshot, WORLD_LEVELS } from './game/types';
@@ -174,6 +179,13 @@ export default function App() {
   const [activeJump, setActiveJump] = useState(false);
   const jumpPointers = useRef<Set<number>>(new Set());
 
+  const [coopView, setCoopView] = useState<'closed' | 'lobby' | 'playing'>('closed');
+  const [coopRole, setCoopRole] = useState<CoopRole>('solo');
+  const [coopStatus, setCoopStatus] = useState<CoopNetStatus>('idle');
+  const [coopCode, setCoopCode] = useState('');
+  const [coopError, setCoopError] = useState<string | null>(null);
+  const coopSessionRef = useRef<CoopPeerSession | null>(null);
+
   useEffect(() => {
     const syncFs = () => {
       const doc = document as Document & { webkitFullscreenElement?: Element | null };
@@ -206,6 +218,10 @@ export default function App() {
       setConfirmReset(false);
     }
   }, [hud.phase, hud.levelId]);
+
+  useEffect(() => {
+    engineRef.current?.setSuspended(coopView === 'playing');
+  }, [coopView]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -247,6 +263,73 @@ export default function App() {
     e.currentTarget.blur();
     engineRef.current?.toggleMute();
   };
+
+  const cleanupCoopSession = () => {
+    coopSessionRef.current?.destroy();
+    coopSessionRef.current = null;
+  };
+
+  const prepareCoopSession = (role: CoopRole) => {
+    cleanupCoopSession();
+    const session = new CoopPeerSession();
+    session.role = role;
+    coopSessionRef.current = session;
+    setCoopRole(role);
+    setCoopError(null);
+    session.onStatus((status, detail) => {
+      setCoopStatus(status);
+      if (status === 'error') {
+        setCoopError(detail ?? 'Error de conexión.');
+      } else if (status === 'connected') {
+        setCoopError(null);
+        setCoopView('playing');
+      }
+    });
+    return session;
+  };
+
+  const handleOpenCoop = (e: React.MouseEvent<HTMLButtonElement>) => {
+    e.currentTarget.blur();
+    cleanupCoopSession();
+    setCoopStatus('idle');
+    setCoopCode('');
+    setCoopError(null);
+    setCoopView('lobby');
+  };
+
+  const handleCloseCoop = () => {
+    cleanupCoopSession();
+    setCoopStatus('idle');
+    setCoopCode('');
+    setCoopError(null);
+    setCoopView('closed');
+  };
+
+  const handleCoopCreateRoom = async () => {
+    const session = prepareCoopSession('host');
+    const code = await session.createRoom();
+    if (code) setCoopCode(code);
+  };
+
+  const handleCoopJoinRoom = async (rawCode: string) => {
+    const session = prepareCoopSession('guest');
+    setCoopCode(rawCode);
+    await session.joinRoom(rawCode);
+  };
+
+  const handleCoopPlaySolo = () => {
+    prepareCoopSession('solo');
+    setCoopCode('');
+    setCoopStatus('idle');
+    setCoopView('playing');
+  };
+
+  useEffect(() => {
+    return () => {
+      coopSessionRef.current?.destroy();
+      coopSessionRef.current = null;
+    };
+  }, []);
 
   const handleRestart = (e: React.MouseEvent<HTMLButtonElement>) => {
     e.currentTarget.blur();
@@ -584,6 +667,15 @@ export default function App() {
                 </button>
                 <button
                   type="button"
+                  data-testid="open-coop-btn"
+                  onClick={handleOpenCoop}
+                  className="pixel-btn bg-[#9b4dca] hover:bg-[#b062df] text-[#fff8ee] px-3.5 sm:px-4 py-3 text-xs sm:text-sm cursor-pointer flex items-center gap-1.5 whitespace-nowrap"
+                >
+                  <Users className="w-4 h-4" />
+                  <span>CO-OP ONLINE</span>
+                </button>
+                <button
+                  type="button"
                   onClick={(e) => {
                     e.currentTarget.blur();
                     engineRef.current?.togglePlayerSkin();
@@ -886,6 +978,30 @@ export default function App() {
             </button>
           </div>
         </div>
+      )}
+
+      {/* === CO-OP ONLINE LOBBY === */}
+      {coopView === 'lobby' && (
+        <CoopModal
+          status={coopStatus}
+          roomCode={coopCode}
+          errorMsg={coopError}
+          onCreateRoom={handleCoopCreateRoom}
+          onJoinRoom={handleCoopJoinRoom}
+          onPlaySolo={handleCoopPlaySolo}
+          onClose={handleCloseCoop}
+        />
+      )}
+
+      {/* === CO-OP CUPHEAD-STYLE MAP & BOSSES === */}
+      {coopView === 'playing' && coopSessionRef.current && (
+        <CoopCupheadView
+          session={coopSessionRef.current}
+          role={coopRole}
+          isFullscreen={isFullscreen}
+          onToggleFullscreen={handleToggleFullscreen}
+          onExit={handleCloseCoop}
+        />
       )}
     </div>
   );

@@ -4,11 +4,13 @@ export interface JoystickDirs {
   left: boolean;
   right: boolean;
   down: boolean;
+  up?: boolean;
 }
 
 interface VirtualJoystickProps {
   onChange: (dirs: JoystickDirs) => void;
   resetSignal?: string | number | boolean;
+  showUp?: boolean;
 }
 
 export function resolveJoystickDirs(nx: number, ny: number): JoystickDirs {
@@ -16,17 +18,19 @@ export function resolveJoystickDirs(nx: number, ny: number): JoystickDirs {
     left: nx < -0.28,
     right: nx > 0.28,
     down: ny > 0.52,
+    up: ny < -0.52,
   };
 }
 
-export function VirtualJoystick({ onChange, resetSignal }: VirtualJoystickProps) {
+export function VirtualJoystick({ onChange, resetSignal, showUp = false }: VirtualJoystickProps) {
   const baseRef = useRef<HTMLDivElement | null>(null);
   const knobRef = useRef<HTMLDivElement | null>(null);
   const leftHintRef = useRef<HTMLSpanElement | null>(null);
   const rightHintRef = useRef<HTMLSpanElement | null>(null);
   const downHintRef = useRef<HTMLSpanElement | null>(null);
+  const upHintRef = useRef<HTMLSpanElement | null>(null);
   const activePointerId = useRef<number | null>(null);
-  const lastDirs = useRef<JoystickDirs>({ left: false, right: false, down: false });
+  const lastDirs = useRef<JoystickDirs>({ left: false, right: false, down: false, up: false });
 
   const applyVisual = (dx: number, dy: number, dirs: JoystickDirs) => {
     if (knobRef.current) {
@@ -35,11 +39,17 @@ export function VirtualJoystick({ onChange, resetSignal }: VirtualJoystickProps)
     if (leftHintRef.current) leftHintRef.current.dataset.active = String(dirs.left);
     if (rightHintRef.current) rightHintRef.current.dataset.active = String(dirs.right);
     if (downHintRef.current) downHintRef.current.dataset.active = String(dirs.down);
+    if (upHintRef.current) upHintRef.current.dataset.active = String(Boolean(dirs.up));
   };
 
   const emitIfChanged = (next: JoystickDirs) => {
     const prev = lastDirs.current;
-    if (prev.left !== next.left || prev.right !== next.right || prev.down !== next.down) {
+    if (
+      prev.left !== next.left ||
+      prev.right !== next.right ||
+      prev.down !== next.down ||
+      Boolean(prev.up) !== Boolean(next.up)
+    ) {
       lastDirs.current = next;
       onChange(next);
     }
@@ -48,7 +58,7 @@ export function VirtualJoystick({ onChange, resetSignal }: VirtualJoystickProps)
   const releaseStick = () => {
     activePointerId.current = null;
     if (knobRef.current) knobRef.current.dataset.dragging = 'false';
-    const neutral: JoystickDirs = { left: false, right: false, down: false };
+    const neutral: JoystickDirs = { left: false, right: false, down: false, up: false };
     applyVisual(0, 0, neutral);
     emitIfChanged(neutral);
   };
@@ -121,6 +131,16 @@ export function VirtualJoystick({ onChange, resetSignal }: VirtualJoystickProps)
       onContextMenu={(e) => e.preventDefault()}
     >
       {/* Subtle directional guides */}
+      {showUp && (
+        <span
+          ref={upHintRef}
+          data-active="false"
+          className="touch-joystick-arrow top-1.5 left-1/2 -translate-x-1/2"
+          aria-hidden="true"
+        >
+          ▲
+        </span>
+      )}
       <span
         ref={leftHintRef}
         data-active="false"
