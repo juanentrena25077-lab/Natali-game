@@ -220,7 +220,7 @@ export default function App() {
   }, [hud.phase, hud.levelId]);
 
   useEffect(() => {
-    engineRef.current?.setSuspended(coopView === 'playing');
+    engineRef.current?.setSuspended(coopView !== 'closed');
   }, [coopView]);
 
   useEffect(() => {

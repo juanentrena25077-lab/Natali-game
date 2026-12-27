@@ -16,12 +16,20 @@ import { applyShopPurchase, canBuyShopItem, createEmptyPowerUps } from './shop';
 import { createDefaultSave, normalizeSavedState } from './storage';
 import { resolveJoystickDirs } from '../components/VirtualJoystick';
 import {
+  applyHandHoldTether,
+  ARENA_HAND_HOLD,
   circleHitsRect,
   computeBossPhase,
   COOP_BOSSES,
+  COOP_SKINS,
   findNearbyBossNode,
   generateShortRoomCode,
+  loadCoopSkins,
+  MAP_HAND_HOLD,
+  mergeGuestMotion,
   normalizeRoomCode,
+  pickRandomBossAttack,
+  randomRange,
   toPeerId,
 } from './coopCore';
 import {
@@ -321,5 +329,68 @@ test('Co-op core generates valid room codes, detects nearby boss nodes, phases, 
   assert.equal(circleHitsRect(0, 0, 4, 12, 8, 20, 20), false);
 });
 
+test('Co-op keeps Player 2 health authoritative, randomizes attacks without long streaks, and defines valid skins', () => {
+  const hostP2 = {
+    x: 100,
+    y: 180,
+    vx: 0,
+    vy: 0,
+    facing: 1 as const,
+    anim: 'idle' as const,
+    attacking: false,
+    jumping: false,
+    hp: 1,
+    invuln: 1.2,
+    alive: true,
+  };
+  const staleGuestPacket = { ...hostP2, x: 142, y: 150, hp: 3, invuln: 0, alive: true, anim: 'jump' as const };
+  const merged = mergeGuestMotion(hostP2, staleGuestPacket);
+  assert.equal(merged.x, 142);
+  assert.equal(merged.y, 150);
+  assert.equal(merged.anim, 'jump');
+  assert.equal(merged.hp, 1);
+  assert.equal(merged.invuln, 1.2);
+  assert.equal(merged.alive, true);
 
+  // Forced non-repeat after 2 identical attacks in a row
+  const forced = pickRandomBossAttack(['volley', 'charge'] as const, 'volley', 2, () => 0);
+  assert.equal(forced.attack, 'charge');
+  assert.equal(forced.sameStreak, 1);
 
+  assert.equal(randomRange(10, 20, () => 0.5), 15);
+  assert.equal(COOP_SKINS.some((s) => s.character === 'juan' && s.unlocked), true);
+  assert.equal(COOP_SKINS.some((s) => s.character === 'natalia' && s.unlocked), true);
+  assert.deepEqual(loadCoopSkins(), { juan: 'juan-clasico', natalia: 'nat-clasico' });
+});
+
+test('Co-op hand-hold tether relaxes inside restLen, pulls on stretch, and tugs upward past maxLen', () => {
+  // Inside restLen: zero pull and zero tension
+  const relaxed = applyHandHoldTether(
+    { x: 100, y: 100, vx: 60, vy: 0 },
+    { x: 118, y: 100 },
+    { ...MAP_HAND_HOLD, dt: 0.016, verticalPull: true },
+  );
+  assert.equal(relaxed.tension, 0);
+  assert.equal(relaxed.x, 100);
+  assert.equal(relaxed.vx, 60);
+
+  // Stretched past restLen while moving away: resists velocity and pulls back toward partner
+  const stretched = applyHandHoldTether(
+    { x: 100, y: 100, vx: -120, vy: 0 },
+    { x: 132, y: 100 },
+    { ...MAP_HAND_HOLD, dt: 0.016, verticalPull: true },
+  );
+  assert.equal(stretched.tension > 0 && stretched.tension < 1, true);
+  assert.equal(stretched.x > 100, true);
+  assert.equal(stretched.vx > -120, true);
+
+  // Past maxLen with partner jumping above: clamps toward partner and applies upward tug velocity
+  const jumpTug = applyHandHoldTether(
+    { x: 100, y: 200, vx: 0, vy: 0 },
+    { x: 100, y: 130 },
+    { ...ARENA_HAND_HOLD, dt: 0.016, verticalPull: true },
+  );
+  assert.equal(jumpTug.tension, 1);
+  assert.equal(jumpTug.y < 195, true);
+  assert.equal(jumpTug.vy < 0, true);
+});

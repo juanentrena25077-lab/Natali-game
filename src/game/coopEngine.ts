@@ -1,7 +1,9 @@
 import { RetroAudio } from './audio';
 import {
+  applyHandHoldTether,
   ARENA_GROUND_Y,
   ARENA_H,
+  ARENA_HAND_HOLD,
   ARENA_PLATFORMS,
   ARENA_W,
   circleHitsRect,
@@ -13,10 +15,14 @@ import {
   findNearbyBossNode,
   loadDefeatedBosses,
   MAP_H,
+  MAP_HAND_HOLD,
   MAP_W,
+  mergeGuestMotion,
   NetBossSnap,
   NetPlayerSnap,
   NetProjectileSnap,
+  pickRandomBossAttack,
+  randomRange,
   saveDefeatedBosses,
 } from './coopCore';
 import { CoopPeerSession } from './coopNet';
@@ -50,6 +56,7 @@ export interface CoopHudSnapshot {
   peerConnected: boolean;
   roomCode: string;
   disconnectMsg: string | null;
+  handTension: number;
 }
 
 interface InputState {
@@ -71,6 +78,78 @@ interface Particle {
   life: number;
   maxLife: number;
 }
+
+interface SpriteVfx {
+  key:
+    | 'spark'
+    | 'burst'
+    | 'mateBurst'
+    | 'carpSpark'
+    | 'termoBurst'
+    | 'termoSpark'
+    | 'termoRing'
+    | 'p1Impact'
+    | 'p2Impact';
+  x: number;
+  y: number;
+  size: number;
+  life: number;
+  maxLife: number;
+  rot: number;
+}
+
+const COOP_MAP_URL = './assets/coop/ba-coop-map.jpg';
+const PALOMON_SPRITE_URLS = {
+  idle1: './assets/coop/palomon-idle1.png',
+  idle2: './assets/coop/palomon-idle2.png',
+  telegraph: './assets/coop/palomon-telegraph.png',
+  volley: './assets/coop/palomon-volley.png',
+  swoop: './assets/coop/palomon-swoop.png',
+  enraged: './assets/coop/palomon-enraged.png',
+  hurt: './assets/coop/palomon-hurt.png',
+  ko: './assets/coop/palomon-ko.png',
+  feather: './assets/coop/palomon-feather.png',
+  featherP2: './assets/coop/palomon-feather-p2.png',
+  crumb: './assets/coop/palomon-crumb.png',
+  burst: './assets/coop/palomon-burst.png',
+  spark: './assets/coop/palomon-spark.png',
+  crown: './assets/coop/palomon-crown.png',
+  // El Gran Carpincho (Palermo)
+  carpIdle1: './assets/coop/carpincho-idle1.png',
+  carpIdle2: './assets/coop/carpincho-idle2.png',
+  carpTelegraph: './assets/coop/carpincho-telegraph.png',
+  carpVolley: './assets/coop/carpincho-volley.png',
+  carpCharge: './assets/coop/carpincho-charge.png',
+  carpEnraged: './assets/coop/carpincho-enraged.png',
+  carpHurt: './assets/coop/carpincho-hurt.png',
+  carpKo: './assets/coop/carpincho-ko.png',
+  mateShot: './assets/coop/carpincho-mate.png',
+  steamShot: './assets/coop/carpincho-steam.png',
+  mateBurst: './assets/coop/carpincho-burst.png',
+  carpSpark: './assets/coop/carpincho-spark.png',
+  carpTrophy: './assets/coop/carpincho-trophy.png',
+  // Termo Supremo (El Monumental)
+  termoIdle1: './assets/coop/termo-idle1.png',
+  termoIdle2: './assets/coop/termo-idle2.png',
+  termoTelegraph: './assets/coop/termo-telegraph.png',
+  termoVolley: './assets/coop/termo-volley.png',
+  termoSteamAttack: './assets/coop/termo-steam-attack.png',
+  termoEnraged: './assets/coop/termo-enraged.png',
+  termoHurt: './assets/coop/termo-hurt.png',
+  termoKo: './assets/coop/termo-ko.png',
+  termoCork: './assets/coop/termo-cork.png',
+  termoSteam: './assets/coop/termo-steam.png',
+  termoRing: './assets/coop/termo-ring.png',
+  termoBurst: './assets/coop/termo-burst.png',
+  termoSpark: './assets/coop/termo-spark.png',
+  termoMedal: './assets/coop/termo-medal.png',
+  // Jugador 1 (Juan) & Jugador 2 (Natalia) ataques
+  p1Shot: './assets/coop/p1-shot.png',
+  p1Impact: './assets/coop/p1-impact.png',
+  p2Shot: './assets/coop/p2-shot.png',
+  p2Impact: './assets/coop/p2-impact.png',
+} as const;
+type PalomonSpriteKey = keyof typeof PALOMON_SPRITE_URLS;
 
 const GRAVITY = 720;
 const MOVE_SPEED = 128;
@@ -127,23 +206,31 @@ export class CoopCupheadEngine {
   private fightElapsed = 0;
   private bossActionTimer = 1.6;
   private bossSubTimer = 0;
-  private bossAttackStep = 0;
+  private lastBossAttack: string | null = null;
+  private bossSameStreak = 0;
+  private bossPendingAttack: 'volley' | 'enraged' | 'charge' | 'swoop' | null = null;
+  private bossHurtPoseTimer = 0;
+  private bossHurtPoseCooldown = 0;
 
-  // Map positions
-  private p1Map = { x: 86, y: 174, facing: 1 as 1 | -1, moving: false };
-  private p2Map = { x: 112, y: 186, facing: 1 as 1 | -1, moving: false };
+  // Map positions (spawn directly on Plaza de Mayo cobblestone beside Casa Rosada, holding hands)
+  private p1Map = { x: 136, y: 204, facing: 1 as 1 | -1, moving: false };
+  private p2Map = { x: 158, y: 204, facing: -1 as 1 | -1, moving: false };
+  private handTension = 0;
 
   // Boss arena actors
   private p1: NetPlayerSnap = defaultPlayer(78);
-  private p2: NetPlayerSnap = defaultPlayer(112);
+  private p2: NetPlayerSnap = defaultPlayer(102);
   private boss: NetBossSnap = defaultBoss('palomon');
   private shots: NetProjectileSnap[] = [];
   private nextShotId = 1;
   private fireCooldown = 0;
   private jumpWasPressed = false;
   private particles: Particle[] = [];
+  private spriteVfx: SpriteVfx[] = [];
 
   private bgImages = new Map<string, HTMLImageElement>();
+  private mapImg: HTMLImageElement | null = null;
+  private palomonImgs = new Map<PalomonSpriteKey, HTMLImageElement>();
   private keys: InputState = { left: false, right: false, up: false, down: false, jump: false, attack: false };
   private touch: InputState = { left: false, right: false, up: false, down: false, jump: false, attack: false };
 
@@ -182,6 +269,7 @@ export class CoopCupheadEngine {
     void preloadHeroSpriteSheet();
     void preloadNataliSpriteSheet();
     COOP_BOSSES.forEach((b) => this.preloadBg(b.bgUrl));
+    this.preloadMapAndBossAssets();
 
     this.session.onMessage((msg) => this.handleNetMessage(msg));
     this.session.onStatus((status, detail) => {
@@ -211,6 +299,38 @@ export class CoopCupheadEngine {
     this.bgImages.set(url, img);
   }
 
+  private preloadMapAndBossAssets(): void {
+    if (typeof Image === 'undefined') return;
+    const mapImg = new Image();
+    mapImg.decoding = 'async';
+    mapImg.src = COOP_MAP_URL;
+    this.mapImg = mapImg;
+
+    (Object.keys(PALOMON_SPRITE_URLS) as PalomonSpriteKey[]).forEach((key) => {
+      const img = new Image();
+      img.decoding = 'async';
+      img.src = PALOMON_SPRITE_URLS[key];
+      this.palomonImgs.set(key, img);
+    });
+  }
+
+  private getReadySprite(key: PalomonSpriteKey): HTMLImageElement | null {
+    const img = this.palomonImgs.get(key);
+    return img && img.complete && img.naturalWidth > 0 ? img : null;
+  }
+
+  private spawnSpriteVfx(key: SpriteVfx['key'], x: number, y: number, size: number, maxLife = 0.24): void {
+    this.spriteVfx.push({
+      key,
+      x,
+      y,
+      size,
+      life: 0,
+      maxLife,
+      rot: (Math.random() - 0.5) * 0.6,
+    });
+  }
+
   private handleNetMessage(msg: Parameters<CoopPeerSession['send']>[0]): void {
     if (msg.t === 'map_pos') {
       if (this.role === 'host') {
@@ -222,7 +342,7 @@ export class CoopCupheadEngine {
     } else if (msg.t === 'enter_boss' && this.role === 'guest') {
       this.enterBossLocal(msg.bossId);
     } else if (msg.t === 'guest_input' && this.role === 'host') {
-      this.p2 = msg.p2;
+      this.p2 = mergeGuestMotion(this.p2, msg.p2);
       if (msg.firedShot && this.fightStatus === 'fight') {
         this.shots.push({
           id: this.nextShotId++,
@@ -238,12 +358,39 @@ export class CoopCupheadEngine {
     } else if (msg.t === 'boss_hit' && this.role === 'host') {
       this.damageBoss(msg.dmg);
     } else if (msg.t === 'host_state' && this.role === 'guest') {
+      const prevPhase = this.boss.phase;
       this.p1 = msg.p1;
+      if (msg.p2Health) {
+        if (msg.p2Health.hp < this.p2.hp || !msg.p2Health.alive) {
+          this.p2.hp = msg.p2Health.hp;
+          this.p2.invuln = Math.max(this.p2.invuln, msg.p2Health.invuln);
+          this.p2.alive = msg.p2Health.alive;
+        } else if (msg.p2Health.alive && !this.p2.alive) {
+          this.p2.alive = true;
+          this.p2.hp = msg.p2Health.hp;
+          this.p2.invuln = Math.max(this.p2.invuln, msg.p2Health.invuln);
+        }
+      }
       this.boss = msg.boss;
+      if (prevPhase === 1 && msg.boss.phase === 2 && msg.boss.state !== 'ko') {
+        this.bossHurtPoseTimer = 0.42;
+        this.bossHurtPoseCooldown = 2.6;
+      }
       this.shots = msg.shots;
       this.fightStatus = msg.status;
       this.fightElapsed = msg.elapsed;
       this.defeated = msg.defeated;
+    } else if (msg.t === 'damage_p2' && this.role === 'guest') {
+      const lostHp = msg.hp < this.p2.hp;
+      this.p2.hp = msg.hp;
+      this.p2.invuln = msg.invuln;
+      this.p2.alive = msg.alive;
+      if (lostHp) {
+        this.p2.vy = -170;
+        this.audio.hurt();
+        this.spawnBurst(this.p2.x + PLAYER_W * 0.5, this.p2.y + 10, '#ff649b', 8);
+        this.emitHud(true);
+      }
     } else if (msg.t === 'revive_p2' && this.role === 'guest') {
       if (!this.p2.alive) {
         this.p2.alive = true;
@@ -309,14 +456,20 @@ export class CoopCupheadEngine {
     this.activeBossDef = def;
     this.fightStatus = 'fight';
     this.fightElapsed = 0;
-    this.bossActionTimer = 1.4;
+    this.bossActionTimer = randomRange(0.95, 1.55);
     this.bossSubTimer = 0;
-    this.bossAttackStep = 0;
-    this.p1 = defaultPlayer(76);
-    this.p2 = defaultPlayer(112);
+    this.lastBossAttack = null;
+    this.bossSameStreak = 0;
+    this.bossPendingAttack = null;
+    this.bossHurtPoseTimer = 0;
+    this.bossHurtPoseCooldown = 0;
+    this.p1 = defaultPlayer(78);
+    this.p2 = defaultPlayer(102);
+    this.handTension = 0;
     this.boss = defaultBoss(def.id);
     this.shots = [];
     this.particles = [];
+    this.spriteVfx = [];
     this.audio.unlock();
     this.audio.powerup();
     this.emitHud(true);
@@ -335,6 +488,7 @@ export class CoopCupheadEngine {
     this.activeBossDef = null;
     this.shots = [];
     this.particles = [];
+    this.spriteVfx = [];
     if (this.role === 'host') {
       this.session.send({ t: 'back_map' });
     }
@@ -421,14 +575,32 @@ export class CoopCupheadEngine {
     const dy = (inp.down ? 1 : 0) - (inp.up ? 1 : 0);
     const len = Math.hypot(dx, dy) || 1;
     const me = this.role === 'guest' ? this.p2Map : this.p1Map;
+    const partner = this.role === 'guest' ? this.p1Map : this.p2Map;
+    let vx = 0;
+    let vy = 0;
 
     if (dx !== 0 || dy !== 0) {
-      me.x = Math.max(46, Math.min(MAP_W - 46, me.x + (dx / len) * MAP_SPEED * dt));
-      me.y = Math.max(76, Math.min(MAP_H - 42, me.y + (dy / len) * MAP_SPEED * dt));
+      vx = (dx / len) * MAP_SPEED;
+      vy = (dy / len) * MAP_SPEED;
+      me.x = Math.max(46, Math.min(MAP_W - 46, me.x + vx * dt));
+      me.y = Math.max(76, Math.min(MAP_H - 42, me.y + vy * dt));
       if (dx !== 0) me.facing = dx > 0 ? 1 : -1;
       me.moving = true;
     } else {
       me.moving = false;
+    }
+
+    if (this.role !== 'solo') {
+      const tether = applyHandHoldTether(
+        { x: me.x, y: me.y, vx, vy },
+        { x: partner.x, y: partner.y },
+        { ...MAP_HAND_HOLD, dt, verticalPull: true },
+      );
+      me.x = Math.max(46, Math.min(MAP_W - 46, tether.x));
+      me.y = Math.max(76, Math.min(MAP_H - 42, tether.y));
+      this.handTension = tether.tension;
+    } else {
+      this.handTension = 0;
     }
 
     if (this.elapsed - this.lastNetSend >= 0.05) {
@@ -526,13 +698,47 @@ export class CoopCupheadEngine {
     if (p.hp <= 0) {
       p.alive = false;
     }
+    if (this.role === 'host' && p === this.p2) {
+      this.session.send({
+        t: 'damage_p2',
+        hp: p.hp,
+        invuln: p.invuln,
+        alive: p.alive,
+      });
+    }
+    this.emitHud(true);
   }
 
   private damageBoss(dmg: number): void {
     if (this.fightStatus !== 'fight') return;
+    const prevPhase = this.boss.phase;
     this.boss.hp = Math.max(0, this.boss.hp - dmg);
-    this.boss.flash = 0.1;
+    // Keep flash very brief for crisp Cuphead-style hit brightness pulse without interrupting attacks
+    this.boss.flash = 0.065;
     this.boss.phase = computeBossPhase(this.boss.hp, this.boss.maxHp);
+
+    // Dramatic full hurt pose on Phase 2 transition, or sparingly while idle (never interrupting attacks!)
+    if (this.boss.hp > 0) {
+      if (prevPhase === 1 && this.boss.phase === 2) {
+        this.bossHurtPoseTimer = 0.42;
+        this.bossHurtPoseCooldown = 2.8;
+        this.spawnSpriteVfx(
+          this.boss.id === 'carpincho'
+            ? 'mateBurst'
+            : this.boss.id === 'termo'
+              ? 'termoBurst'
+              : 'burst',
+          this.boss.x + this.boss.w * 0.5,
+          this.boss.y + this.boss.h * 0.5,
+          62,
+          0.38,
+        );
+      } else if (this.boss.state === 'idle' && this.bossHurtPoseCooldown <= 0) {
+        this.bossHurtPoseTimer = 0.22;
+        this.bossHurtPoseCooldown = 2.8;
+      }
+    }
+
     if (this.boss.hp <= 0) {
       this.boss.state = 'ko';
       this.fightStatus = 'win';
@@ -554,6 +760,17 @@ export class CoopCupheadEngine {
         '#ff649b',
         20,
       );
+      this.spawnSpriteVfx(
+        this.boss.id === 'carpincho'
+          ? 'mateBurst'
+          : this.boss.id === 'termo'
+            ? 'termoBurst'
+            : 'burst',
+        this.boss.x + this.boss.w * 0.5,
+        this.boss.y + this.boss.h * 0.5,
+        this.boss.id === 'palomon' ? 76 : 74,
+        0.55,
+      );
       this.emitHud(true);
     }
   }
@@ -561,6 +778,8 @@ export class CoopCupheadEngine {
   private updateBossAI(dt: number): void {
     const b = this.boss;
     if (b.flash > 0) b.flash = Math.max(0, b.flash - dt);
+    if (this.bossHurtPoseTimer > 0) this.bossHurtPoseTimer = Math.max(0, this.bossHurtPoseTimer - dt);
+    if (this.bossHurtPoseCooldown > 0) this.bossHurtPoseCooldown = Math.max(0, this.bossHurtPoseCooldown - dt);
     if (this.fightStatus !== 'fight') return;
 
     const fast = b.phase === 2 ? 1.38 : 1;
@@ -568,42 +787,56 @@ export class CoopCupheadEngine {
     this.bossSubTimer -= dt * fast;
 
     if (b.id === 'palomon') {
-      // Hover bobbing pigeon monarch with feather spreads, swoops, and crumb rain
+      // Hover bobbing pigeon monarch with unpredictable feather spreads, swoops, and drifting crumb rain
       if (b.state === 'idle' || b.state === 'volley') {
-        const targetX = 330 + Math.sin(this.fightElapsed * 1.15 * fast) * 58;
-        const targetY = 86 + Math.cos(this.fightElapsed * 2.1) * 32;
+        const targetX = 326 + Math.sin(this.fightElapsed * 1.15 * fast) * 62;
+        const targetY = 82 + Math.cos(this.fightElapsed * 2.05) * 34;
         b.x += (targetX - b.x) * Math.min(1, dt * 3.5);
         b.y += (targetY - b.y) * Math.min(1, dt * 3.5);
       }
 
       if (b.state === 'idle' && this.bossActionTimer <= 0) {
-        const pick = this.bossAttackStep++ % 3;
-        if (pick === 0) {
+        const picked = pickRandomBossAttack(
+          ['volley', 'swoop', 'enraged'] as const,
+          this.lastBossAttack as 'volley' | 'swoop' | 'enraged' | null,
+          this.bossSameStreak,
+        );
+        this.lastBossAttack = picked.attack;
+        this.bossSameStreak = picked.sameStreak;
+        if (picked.attack === 'volley') {
           b.state = 'volley';
-          this.bossActionTimer = 1.6;
+          this.bossActionTimer = randomRange(1.25, 2.05);
           this.bossSubTimer = 0.05;
-        } else if (pick === 1) {
+        } else if (picked.attack === 'swoop') {
           b.state = 'telegraph';
-          this.bossActionTimer = 0.65;
+          this.bossPendingAttack = 'swoop';
+          this.bossActionTimer = randomRange(0.45, 0.85);
         } else {
-          b.state = 'enraged'; // Crumb rain!
-          this.bossActionTimer = 1.7;
-          this.bossSubTimer = 0.1;
+          b.state = 'enraged'; // Irregular crumb rain!
+          this.bossActionTimer = randomRange(1.35, 2.1);
+          this.bossSubTimer = 0.08;
         }
       } else if (b.state === 'volley') {
         if (this.bossSubTimer <= 0) {
-          this.bossSubTimer = b.phase === 2 ? 0.55 : 0.78;
+          this.bossSubTimer =
+            b.phase === 2 ? randomRange(0.42, 0.72) : randomRange(0.58, 0.96);
           const cx = b.x + 8;
           const cy = b.y + b.h * 0.52;
-          const count = b.phase === 2 ? 5 : 3;
+          const count =
+            b.phase === 2 ? Math.floor(randomRange(3, 6.99)) : Math.floor(randomRange(2, 4.99));
+          const spread = randomRange(0.18, 0.31);
+          const aimJitter = randomRange(-0.18, 0.18);
+          this.spawnSpriteVfx('burst', cx - 6, cy, 34, 0.28);
           for (let i = 0; i < count; i++) {
-            const ang = Math.PI + (i - (count - 1) * 0.5) * 0.24;
+            const ang =
+              Math.PI + aimJitter + (i - (count - 1) * 0.5) * spread + randomRange(-0.07, 0.07);
+            const spd = randomRange(126, 178) * fast;
             this.shots.push({
               id: this.nextShotId++,
               x: cx,
               y: cy,
-              vx: Math.cos(ang) * 145 * fast,
-              vy: Math.sin(ang) * 145 * fast,
+              vx: Math.cos(ang) * spd,
+              vy: Math.sin(ang) * spd,
               r: 5,
               owner: 'boss',
               kind: 'feather',
@@ -612,30 +845,33 @@ export class CoopCupheadEngine {
         }
         if (this.bossActionTimer <= 0) {
           b.state = 'idle';
-          this.bossActionTimer = 1.25;
+          this.bossActionTimer = randomRange(0.78, 1.58);
         }
       } else if (b.state === 'telegraph' && this.bossActionTimer <= 0) {
         b.state = 'swoop';
         b.dir = -1;
-        this.bossActionTimer = 2.2;
+        this.bossActionTimer = randomRange(1.9, 2.5);
       } else if (b.state === 'swoop') {
-        b.x += b.dir * 215 * fast * dt;
-        b.y += ((ARENA_GROUND_Y - b.h - 14) - b.y) * Math.min(1, dt * 4);
+        const swoopSpd = (b.dir === -1 ? 215 : 230) * fast;
+        b.x += b.dir * swoopSpd * dt;
+        const laneY = ARENA_GROUND_Y - b.h - 10 - Math.sin(this.fightElapsed * 3.1) * 18;
+        b.y += (laneY - b.y) * Math.min(1, dt * 4);
         if (b.x < 18) b.dir = 1;
-        if (b.x > 360 && b.dir === 1) {
+        if (b.x > 358 && b.dir === 1) {
           b.state = 'idle';
-          this.bossActionTimer = 1.3;
+          this.bossActionTimer = randomRange(0.85, 1.65);
         }
       } else if (b.state === 'enraged') {
         if (this.bossSubTimer <= 0) {
-          this.bossSubTimer = b.phase === 2 ? 0.24 : 0.34;
-          const rx = 28 + Math.random() * 290;
+          this.bossSubTimer =
+            b.phase === 2 ? randomRange(0.18, 0.34) : randomRange(0.26, 0.48);
+          const rx = randomRange(24, 326);
           this.shots.push({
             id: this.nextShotId++,
             x: rx,
             y: 10,
-            vx: 0,
-            vy: 135 * fast,
+            vx: randomRange(-36, 36),
+            vy: randomRange(118, 168) * fast,
             r: 5,
             owner: 'boss',
             kind: 'crumb',
@@ -643,43 +879,56 @@ export class CoopCupheadEngine {
         }
         if (this.bossActionTimer <= 0) {
           b.state = 'idle';
-          this.bossActionTimer = 1.2;
+          this.bossActionTimer = randomRange(0.8, 1.55);
         }
       }
     } else if (b.id === 'carpincho') {
-      // Chill giant capybara: ground rolling charge + lobbed hot mate splashes + steam rings
+      // Chill giant capybara with randomized rolling charges, irregular mate arcs & surprise steam rings
       b.y = ARENA_GROUND_Y - b.h;
       if (b.state === 'idle' && this.bossActionTimer <= 0) {
-        const pick = this.bossAttackStep++ % 2;
-        if (pick === 0) {
+        const picked = pickRandomBossAttack(
+          ['volley', 'charge'] as const,
+          this.lastBossAttack as 'volley' | 'charge' | null,
+          this.bossSameStreak,
+        );
+        this.lastBossAttack = picked.attack;
+        this.bossSameStreak = picked.sameStreak;
+        if (picked.attack === 'volley') {
           b.state = 'volley';
-          this.bossActionTimer = 1.9;
+          this.bossActionTimer = randomRange(1.4, 2.3);
           this.bossSubTimer = 0.08;
         } else {
           b.state = 'telegraph';
-          this.bossActionTimer = 0.65;
+          this.bossPendingAttack = 'charge';
+          this.bossActionTimer = randomRange(0.45, 0.85);
         }
       } else if (b.state === 'volley') {
         if (this.bossSubTimer <= 0) {
-          this.bossSubTimer = b.phase === 2 ? 0.5 : 0.72;
+          this.bossSubTimer =
+            b.phase === 2 ? randomRange(0.38, 0.68) : randomRange(0.55, 0.92);
           const cx = b.x + 10;
           const cy = b.y + 18;
-          this.shots.push({
-            id: this.nextShotId++,
-            x: cx,
-            y: cy,
-            vx: -(120 + Math.random() * 115),
-            vy: -(165 + Math.random() * 55),
-            r: 6,
-            owner: 'boss',
-            kind: 'mate',
-          });
-          if (b.phase === 2) {
+          this.spawnSpriteVfx('mateBurst', cx, cy, 34, 0.28);
+          const extraSplash = b.phase === 2 && Math.random() < 0.38 ? 2 : 1;
+          for (let i = 0; i < extraSplash; i++) {
             this.shots.push({
               id: this.nextShotId++,
               x: cx,
-              y: ARENA_GROUND_Y - 14,
-              vx: -175,
+              y: cy,
+              vx: -randomRange(95, 255),
+              vy: -randomRange(145, 240),
+              r: 6,
+              owner: 'boss',
+              kind: 'mate',
+            });
+          }
+          if (Math.random() < (b.phase === 2 ? 0.62 : 0.28)) {
+            const steamY = Math.random() < 0.45 ? ARENA_GROUND_Y - 36 : ARENA_GROUND_Y - 14;
+            this.shots.push({
+              id: this.nextShotId++,
+              x: cx,
+              y: steamY,
+              vx: -randomRange(155, 215) * fast,
               vy: 0,
               r: 6,
               owner: 'boss',
@@ -689,45 +938,59 @@ export class CoopCupheadEngine {
         }
         if (this.bossActionTimer <= 0) {
           b.state = 'idle';
-          this.bossActionTimer = 1.2;
+          this.bossActionTimer = randomRange(0.75, 1.5);
         }
       } else if (b.state === 'telegraph' && this.bossActionTimer <= 0) {
         b.state = 'charge';
         b.dir = -1;
-        this.bossActionTimer = 3.0;
+        this.bossActionTimer = randomRange(2.7, 3.3);
       } else if (b.state === 'charge') {
-        b.x += b.dir * 205 * fast * dt;
+        const chargeSpd = (b.dir === -1 ? 205 : 225) * fast;
+        b.x += b.dir * chargeSpd * dt;
         if (b.x < 16) b.dir = 1;
         if (b.x > 350 && b.dir === 1) {
           b.x = 350;
           b.state = 'idle';
-          this.bossActionTimer = 1.3;
+          this.bossActionTimer = randomRange(0.85, 1.6);
         }
       }
     } else {
-      // TERMO SUPREMO (El Monumental): pressurized steam bursts + bouncing cork bombs!
-      const bob = Math.sin(this.fightElapsed * 2.5 * fast) * 14;
+      // TERMO SUPREMO (El Monumental): variable pressure telegraph + unpredictable cork bombs & steam heights!
+      const bob = Math.sin(this.fightElapsed * 2.5 * fast) * 8;
       b.y = ARENA_GROUND_Y - b.h + (b.state === 'idle' ? Math.min(0, bob) : 0);
       if (b.state === 'idle' && this.bossActionTimer <= 0) {
-        const pick = this.bossAttackStep++ % 2;
-        if (pick === 0) {
+        const picked = pickRandomBossAttack(
+          ['volley', 'enraged'] as const,
+          this.lastBossAttack as 'volley' | 'enraged' | null,
+          this.bossSameStreak,
+        );
+        this.lastBossAttack = picked.attack;
+        this.bossSameStreak = picked.sameStreak;
+        this.bossPendingAttack = picked.attack;
+        b.state = 'telegraph';
+        this.bossActionTimer = randomRange(0.42, 0.85);
+      } else if (b.state === 'telegraph' && this.bossActionTimer <= 0) {
+        if (this.bossPendingAttack === 'volley') {
           b.state = 'volley'; // Bouncing cork bombs
-          this.bossActionTimer = 2.0;
+          this.bossActionTimer = randomRange(1.5, 2.35);
           this.bossSubTimer = 0.08;
         } else {
           b.state = 'enraged'; // Boiling steam lines
-          this.bossActionTimer = 1.9;
+          this.bossActionTimer = randomRange(1.45, 2.25);
           this.bossSubTimer = 0.05;
+          this.spawnSpriteVfx('termoRing', b.x + 2, b.y + b.h * 0.55, 44, 0.35);
         }
       } else if (b.state === 'volley') {
         if (this.bossSubTimer <= 0) {
-          this.bossSubTimer = b.phase === 2 ? 0.55 : 0.8;
+          this.bossSubTimer =
+            b.phase === 2 ? randomRange(0.4, 0.72) : randomRange(0.58, 0.98);
+          this.spawnSpriteVfx('termoBurst', b.x + b.w * 0.42, b.y + 4, 34, 0.28);
           this.shots.push({
             id: this.nextShotId++,
             x: b.x + 8,
             y: b.y + 12,
-            vx: -(125 + Math.random() * 65) * fast,
-            vy: -140,
+            vx: -randomRange(105, 215) * fast,
+            vy: -randomRange(105, 195),
             r: 6,
             owner: 'boss',
             kind: 'cork',
@@ -735,17 +998,20 @@ export class CoopCupheadEngine {
         }
         if (this.bossActionTimer <= 0) {
           b.state = 'idle';
-          this.bossActionTimer = 1.15;
+          this.bossActionTimer = randomRange(0.75, 1.5);
         }
       } else if (b.state === 'enraged') {
         if (this.bossSubTimer <= 0) {
-          this.bossSubTimer = b.phase === 2 ? 0.28 : 0.4;
-          const high = Math.random() > 0.45;
+          this.bossSubTimer =
+            b.phase === 2 ? randomRange(0.22, 0.42) : randomRange(0.32, 0.56);
+          const heights = [ARENA_GROUND_Y - 12, ARENA_GROUND_Y - 38, ARENA_GROUND_Y - 64];
+          const sy = heights[Math.floor(Math.random() * heights.length)];
+          this.spawnSpriteVfx('termoRing', b.x + 2, sy, 32, 0.24);
           this.shots.push({
             id: this.nextShotId++,
             x: b.x + 6,
-            y: high ? ARENA_GROUND_Y - 38 : ARENA_GROUND_Y - 12,
-            vx: -195 * fast,
+            y: sy,
+            vx: -randomRange(162, 232) * fast,
             vy: 0,
             r: 6,
             owner: 'boss',
@@ -754,7 +1020,7 @@ export class CoopCupheadEngine {
         }
         if (this.bossActionTimer <= 0) {
           b.state = 'idle';
-          this.bossActionTimer = 1.15;
+          this.bossActionTimer = randomRange(0.75, 1.48);
         }
       }
     }
@@ -764,8 +1030,24 @@ export class CoopCupheadEngine {
     const inp = this.mergedInput();
 
     if (this.role === 'guest') {
+      if (this.bossHurtPoseTimer > 0) this.bossHurtPoseTimer = Math.max(0, this.bossHurtPoseTimer - dt);
+      if (this.bossHurtPoseCooldown > 0) this.bossHurtPoseCooldown = Math.max(0, this.bossHurtPoseCooldown - dt);
       // Client predicts own Natalia smoothly and sends lightweight position/attack state
       const firedShot = this.stepLocalPlayer(this.p2, dt, inp);
+      if (this.p1.alive && this.p2.alive) {
+        const tether = applyHandHoldTether(
+          { x: this.p2.x, y: this.p2.y, vx: this.p2.vx, vy: this.p2.vy },
+          { x: this.p1.x, y: this.p1.y },
+          { ...ARENA_HAND_HOLD, dt, verticalPull: true },
+        );
+        this.p2.x = Math.max(12, Math.min(ARENA_W - 26, tether.x));
+        this.p2.y = Math.max(12, Math.min(ARENA_GROUND_Y - PLAYER_H, tether.y));
+        this.p2.vx = tether.vx;
+        this.p2.vy = tether.vy;
+        this.handTension = tether.tension;
+      } else {
+        this.handTension = 0;
+      }
       if (this.elapsed - this.lastNetSend >= 0.045 || firedShot) {
         this.lastNetSend = this.elapsed;
         this.session.send({ t: 'guest_input', p2: { ...this.p2 }, firedShot });
@@ -777,8 +1059,25 @@ export class CoopCupheadEngine {
     if (this.fightStatus === 'fight') {
       this.fightElapsed += dt;
     }
+    if (this.role === 'host' && this.p2.invuln > 0) {
+      this.p2.invuln = Math.max(0, this.p2.invuln - dt);
+    }
 
     const p1Shot = this.stepLocalPlayer(this.p1, dt, inp);
+    if (this.role === 'host' && this.p1.alive && this.p2.alive) {
+      const tether = applyHandHoldTether(
+        { x: this.p1.x, y: this.p1.y, vx: this.p1.vx, vy: this.p1.vy },
+        { x: this.p2.x, y: this.p2.y },
+        { ...ARENA_HAND_HOLD, dt, verticalPull: true },
+      );
+      this.p1.x = Math.max(12, Math.min(ARENA_W - 26, tether.x));
+      this.p1.y = Math.max(12, Math.min(ARENA_GROUND_Y - PLAYER_H, tether.y));
+      this.p1.vx = tether.vx;
+      this.p1.vy = tether.vy;
+      this.handTension = tether.tension;
+    } else {
+      this.handTension = 0;
+    }
     if (p1Shot) {
       this.shots.push({
         id: this.nextShotId++,
@@ -833,6 +1132,7 @@ export class CoopCupheadEngine {
       if (s.owner === 'p1' || s.owner === 'p2') {
         if (circleHitsRect(s.x, s.y, s.r, b.x, b.y, b.w, b.h)) {
           this.damageBoss(1);
+          this.spawnSpriteVfx(s.owner === 'p1' ? 'p1Impact' : 'p2Impact', s.x, s.y, 26, 0.18);
           this.spawnBurst(s.x, s.y, s.owner === 'p1' ? '#ffd54a' : '#ff649b', 4);
           continue;
         }
@@ -877,12 +1177,17 @@ export class CoopCupheadEngine {
       }
     }
 
-    // Broadcast authoritative snapshot at ~20 Hz to Player 2
+    // Broadcast authoritative snapshot at ~20 Hz to Player 2 (including p2Health!)
     if (this.role === 'host' && this.elapsed - this.lastNetSend >= 0.05) {
       this.lastNetSend = this.elapsed;
       this.session.send({
         t: 'host_state',
         p1: this.p1,
+        p2Health: {
+          hp: this.p2.hp,
+          invuln: this.p2.invuln,
+          alive: this.p2.alive,
+        },
         boss: this.boss,
         shots: this.shots,
         status: this.fightStatus,
@@ -921,6 +1226,13 @@ export class CoopCupheadEngine {
       pt.x += pt.vx * dt;
       pt.y += pt.vy * dt;
     }
+    for (let i = this.spriteVfx.length - 1; i >= 0; i--) {
+      const v = this.spriteVfx[i];
+      v.life += dt;
+      if (v.life >= v.maxLife) {
+        this.spriteVfx.splice(i, 1);
+      }
+    }
   }
 
   private emitHud(force: boolean): void {
@@ -945,6 +1257,7 @@ export class CoopCupheadEngine {
       peerConnected: this.session.status === 'connected',
       roomCode: this.session.roomCode,
       disconnectMsg: this.disconnectMsg,
+      handTension: this.handTension,
     });
   }
 
@@ -959,6 +1272,29 @@ export class CoopCupheadEngine {
       this.renderBossArena(ctx);
     }
 
+    // Sprite VFX (impact sparks, bursts & shock rings)
+    for (const v of this.spriteVfx) {
+      const img = this.getReadySprite(v.key);
+      if (!img) continue;
+      const t = v.life / v.maxLife;
+      const isSpark =
+        v.key === 'spark' ||
+        v.key === 'carpSpark' ||
+        v.key === 'termoSpark' ||
+        v.key === 'p1Impact' ||
+        v.key === 'p2Impact';
+      const scale = isSpark ? 0.65 + t * 0.65 : v.key === 'termoRing' ? 0.6 + t * 0.95 : 0.75 + t * 0.55;
+      ctx.save();
+      ctx.translate(v.x, v.y);
+      ctx.rotate(v.key === 'termoRing' ? 0 : v.rot);
+      ctx.globalAlpha = Math.max(0, 1 - t * 0.9);
+      ctx.imageSmoothingEnabled = true;
+      const drawW = v.size * scale;
+      const drawH = (img.naturalHeight / img.naturalWidth) * drawW;
+      ctx.drawImage(img, -drawW * 0.5, -drawH * 0.5, drawW, drawH);
+      ctx.restore();
+    }
+
     // Particles
     for (const pt of this.particles) {
       ctx.globalAlpha = Math.max(0, 1 - pt.life / pt.maxLife);
@@ -969,229 +1305,87 @@ export class CoopCupheadEngine {
   }
 
   private renderOverworldMap(ctx: CanvasRenderingContext2D): void {
-    // Ocean / Río de la Plata water backdrop
-    ctx.fillStyle = '#3372a0';
+    ctx.fillStyle = '#2b5d87';
     ctx.fillRect(0, 0, MAP_W, MAP_H);
 
-    // Soft wave horizon stripes
-    ctx.fillStyle = '#3f81b0';
-    for (let y = 16; y < MAP_H; y += 34) {
-      ctx.fillRect(0, y, MAP_W, 8);
+    // Draw custom Buenos Aires Cuphead-style island map!
+    if (this.mapImg && this.mapImg.complete && this.mapImg.naturalWidth > 0) {
+      ctx.save();
+      ctx.imageSmoothingEnabled = true;
+      ctx.drawImage(this.mapImg, 0, 0, this.mapImg.naturalWidth, this.mapImg.naturalHeight, 0, 0, MAP_W, MAP_H);
+      ctx.restore();
     }
 
-    // Subtle animated water sparkles
-    ctx.fillStyle = 'rgba(255,255,255,0.22)';
-    for (let i = 0; i < 16; i++) {
-      const rx = ((i * 52 + this.elapsed * 11) % (MAP_W + 40)) - 20;
-      const ry = 20 + (i % 6) * 42;
-      ctx.fillRect(Math.floor(rx), ry, i % 3 === 0 ? 22 : 12, 2);
+    // Subtle animated sunset water sparkles along the edges
+    ctx.fillStyle = 'rgba(255, 240, 196, 0.28)';
+    for (let i = 0; i < 10; i++) {
+      const rx = ((i * 58 + this.elapsed * 9) % (MAP_W + 20)) - 10;
+      const ry = i % 2 === 0 ? 18 + (i * 7) % 24 : MAP_H - 22 - ((i * 5) % 18);
+      ctx.fillRect(Math.floor(rx), ry, 8, 1.5);
     }
 
-    // Cozy Cuphead-style Buenos Aires island landmass with coastal shadow
-    ctx.fillStyle = 'rgba(22, 46, 68, 0.35)';
-    ctx.beginPath();
-    ctx.roundRect(38, 62, MAP_W - 72, MAP_H - 96, 48);
-    ctx.fill();
-
-    ctx.fillStyle = '#2b2130';
-    ctx.beginPath();
-    ctx.roundRect(34, 52, MAP_W - 68, MAP_H - 92, 48);
-    ctx.fill();
-
-    ctx.fillStyle = '#d4b483';
-    ctx.beginPath();
-    ctx.roundRect(38, 56, MAP_W - 76, MAP_H - 100, 44);
-    ctx.fill();
-
-    // Inner lush grass island
-    ctx.fillStyle = '#5e9e5b';
-    ctx.beginPath();
-    ctx.roundRect(42, 56, MAP_W - 84, MAP_H - 110, 40);
-    ctx.fill();
-
-    ctx.fillStyle = '#73b86e';
-    ctx.beginPath();
-    ctx.roundRect(48, 60, MAP_W - 96, MAP_H - 122, 34);
-    ctx.fill();
-
-    // Tiny decorative grass tufts
-    ctx.fillStyle = '#4e874b';
-    const tufts = [
-      [82, 84], [134, 108], [198, 76], [280, 178], [344, 96], [404, 134], [156, 198], [248, 194],
-    ];
-    for (const [gx, gy] of tufts) {
-      ctx.fillRect(gx, gy, 2, 4);
-      ctx.fillRect(gx + 3, gy - 1, 2, 5);
-    }
-
-    // Palermo Lake patch with shimmer & tiny wooden dock
-    ctx.fillStyle = '#2b2130';
-    ctx.beginPath();
-    ctx.ellipse(244, 118, 56, 30, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#5aa4cc';
-    ctx.beginPath();
-    ctx.ellipse(244, 118, 53, 27, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#8ad0f0';
-    ctx.beginPath();
-    ctx.ellipse(234, 110, 22, 8, -0.1, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Plaza de Mayo pink plaza patch + miniature Casa Rosada silhouette
-    ctx.fillStyle = '#2b2130';
-    ctx.beginPath();
-    ctx.roundRect(78, 130, 80, 56, 10);
-    ctx.fill();
-    ctx.fillStyle = '#e6aaa6';
-    ctx.beginPath();
-    ctx.roundRect(80, 132, 76, 52, 8);
-    ctx.fill();
-    // Mini Casa Rosada facade above Plaza node
-    ctx.fillStyle = '#d47482';
-    ctx.fillRect(98, 120, 40, 14);
-    ctx.fillStyle = '#2b2130';
-    ctx.strokeRect(98, 120, 40, 14);
-    ctx.fillStyle = '#ffd54a';
-    ctx.fillRect(114, 126, 8, 8); // Central arch
-    ctx.fillStyle = '#74b9e8';
-    ctx.fillRect(117, 112, 2, 8); // Flagpole
-    ctx.fillStyle = '#74b9e8';
-    ctx.fillRect(119, 112, 7, 4); // Argentine flag
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(119, 113.5, 7, 1.2);
-
-    // Mini Obelisco near center-left
-    ctx.fillStyle = '#2b2130';
-    ctx.fillRect(184, 96, 8, 28);
-    ctx.fillStyle = '#f2ede4';
-    ctx.fillRect(185, 97, 6, 26);
-    ctx.beginPath();
-    ctx.moveTo(184, 97);
-    ctx.lineTo(188, 90);
-    ctx.lineTo(192, 97);
-    ctx.closePath();
-    ctx.fillStyle = '#f2ede4';
-    ctx.fill();
-    ctx.strokeStyle = '#2b2130';
-    ctx.lineWidth = 1;
-    ctx.stroke();
-
-    // El Monumental red-and-white oval stadium + River Plate sash
-    ctx.fillStyle = '#2b2130';
-    ctx.beginPath();
-    ctx.ellipse(368, 158, 48, 31, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#fff5ea';
-    ctx.beginPath();
-    ctx.ellipse(368, 158, 45, 28, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = '#d92638';
-    ctx.lineWidth = 4.5;
-    ctx.stroke();
-    ctx.strokeStyle = '#2b2130';
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.ellipse(368, 158, 33, 19, 0, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.fillStyle = '#539e50';
-    ctx.fill();
-
-    // Winding cobblestone road connecting the 3 Cuphead boss arenas!
-    ctx.strokeStyle = '#705844';
-    ctx.lineWidth = 16;
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.moveTo(86, 174);
-    ctx.lineTo(118, 162);
-    ctx.quadraticCurveTo(182, 158, 244, 118);
-    ctx.quadraticCurveTo(310, 118, 368, 158);
-    ctx.stroke();
-
-    ctx.strokeStyle = '#f0dec0';
-    ctx.lineWidth = 12;
-    ctx.stroke();
-
-    ctx.strokeStyle = '#5c4636';
-    ctx.lineWidth = 1;
-    ctx.setLineDash([4, 5]);
-    ctx.stroke();
-    ctx.setLineDash([]);
-
-    // Lush multi-lobed jacarandá trees with shadows
-    const trees = [
-      [68, 98], [156, 86], [190, 192], [306, 86], [316, 194], [412, 98],
-    ];
-    const fillLobes = (tx: number, ty: number, rMain: number, rSide: number, color: string) => {
-      ctx.fillStyle = color;
-      for (const [ox, oy, r] of [[0, -11, rMain], [-7, -8, rSide], [7, -8, rSide]]) {
-        ctx.beginPath();
-        ctx.arc(tx + ox, ty + oy, r, 0, Math.PI * 2);
-        ctx.fill();
-      }
-    };
-    for (const [tx, ty] of trees) {
-      ctx.fillStyle = 'rgba(20,14,28,0.25)';
-      ctx.beginPath();
-      ctx.ellipse(tx, ty + 6, 12, 4, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = '#5c4138';
-      ctx.fillRect(tx - 2, ty - 6, 5, 12);
-      fillLobes(tx, ty, 12, 7, '#2b2130');
-      fillLobes(tx, ty, 10, 5.5, '#8b57bd');
-      ctx.fillStyle = '#c89cf2';
-      ctx.beginPath();
-      ctx.arc(tx - 3, ty - 14, 4.5, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.beginPath();
-      ctx.arc(tx + 4, ty - 12, 3, 0, Math.PI * 2);
-      ctx.fill();
-    }
-
-    // Boss Nodes with clean pill labels
+    // Compact pulsing Cuphead boss node badges aligned onto the real landmarks
+    const crownImg = this.getReadySprite('crown');
     for (const node of COOP_BOSSES) {
       const done = this.defeated.includes(node.id);
-      const pulse = 1 + Math.sin(this.elapsed * 5 + node.mapX) * 0.08;
+      const pulse = 1 + Math.sin(this.elapsed * 5 + node.mapX) * 0.1;
       ctx.save();
       ctx.translate(node.mapX, node.mapY);
-      ctx.fillStyle = 'rgba(20,14,28,0.28)';
+
+      // Soft outer glow halo
+      ctx.strokeStyle = done ? 'rgba(255,213,74,0.8)' : node.accent;
+      ctx.lineWidth = 2;
+      ctx.globalAlpha = 0.55 + Math.sin(this.elapsed * 5) * 0.2;
       ctx.beginPath();
-      ctx.ellipse(0, 12, 16, 6, 0, 0, Math.PI * 2);
+      ctx.arc(0, 0, 13 * pulse, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+
+      // Grounded shadow + crisp circular badge
+      ctx.fillStyle = 'rgba(20,14,28,0.35)';
+      ctx.beginPath();
+      ctx.ellipse(0, 9, 10, 4, 0, 0, Math.PI * 2);
       ctx.fill();
 
       ctx.fillStyle = '#2b2130';
       ctx.beginPath();
-      ctx.arc(0, 0, 16 * pulse, 0, Math.PI * 2);
+      ctx.arc(0, 0, 10 * pulse, 0, Math.PI * 2);
       ctx.fill();
 
       ctx.fillStyle = done ? '#ffd54a' : node.accent;
       ctx.beginPath();
-      ctx.arc(0, 0, 13 * pulse, 0, Math.PI * 2);
+      ctx.arc(0, 0, 8 * pulse, 0, Math.PI * 2);
       ctx.fill();
 
-      // Inner ring shine
-      ctx.strokeStyle = 'rgba(255,255,255,0.55)';
-      ctx.lineWidth = 1.5;
-      ctx.beginPath();
-      ctx.arc(0, 0, 10 * pulse, -2.4, -0.8);
-      ctx.stroke();
+      const trophyImg =
+        node.id === 'carpincho'
+          ? this.getReadySprite('carpTrophy')
+          : node.id === 'termo'
+            ? this.getReadySprite('termoMedal')
+            : crownImg;
+      if (done && trophyImg) {
+        ctx.imageSmoothingEnabled = true;
+        const tw = node.id === 'carpincho' ? 10 : node.id === 'termo' ? 9.5 : 12;
+        const th = (trophyImg.naturalHeight / trophyImg.naturalWidth) * tw;
+        ctx.drawImage(trophyImg, -tw * 0.5, -th * 0.5, tw, th);
+      } else {
+        ctx.font = 'bold 7px "Press Start 2P", monospace';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = '#2b2130';
+        ctx.fillText(done ? '★' : '!', 0, 1);
+      }
 
-      ctx.font = 'bold 8px "Press Start 2P", monospace';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillStyle = '#2b2130';
-      ctx.fillText(done ? '★' : '!', 0, 1);
-
-      // Clean high-contrast label plaque underneath
-      ctx.font = 'bold 5.5px "Press Start 2P", monospace';
+      // Clean high-contrast plaque label underneath
+      ctx.font = 'bold 5px "Press Start 2P", monospace';
       const labelW = ctx.measureText(node.zone).width + 8;
-      ctx.fillStyle = 'rgba(35, 25, 45, 0.88)';
-      ctx.fillRect(-labelW / 2, 18, labelW, 11);
+      ctx.fillStyle = 'rgba(31, 22, 41, 0.9)';
+      ctx.fillRect(-labelW / 2, 13, labelW, 10);
       ctx.strokeStyle = done ? '#ffd54a' : '#fff3d6';
       ctx.lineWidth = 1;
-      ctx.strokeRect(-labelW / 2, 18, labelW, 11);
+      ctx.strokeRect(-labelW / 2, 13, labelW, 10);
       ctx.fillStyle = done ? '#ffd54a' : '#fff8ee';
-      ctx.fillText(node.zone, 0, 24);
+      ctx.fillText(node.zone, 0, 18.5);
       ctx.restore();
     }
 
@@ -1223,7 +1417,97 @@ export class CoopCupheadEngine {
     drawMapPlayer(this.p1Map, 'hero', 'J1', '#ffd54a');
     if (this.role !== 'solo') {
       drawMapPlayer(this.p2Map, 'sheet', 'J2', '#ff80b0');
+      this.renderHandHoldLink(
+        ctx,
+        this.p1Map.x,
+        this.p1Map.y - 11,
+        this.p2Map.x,
+        this.p2Map.y - 11,
+        this.handTension,
+      );
     }
+  }
+
+  private renderHandHoldLink(
+    ctx: CanvasRenderingContext2D,
+    ax: number,
+    ay: number,
+    bx: number,
+    by: number,
+    tension: number,
+  ): void {
+    const t = Math.max(0, Math.min(1, tension));
+    const jitter = t > 0.45 ? Math.sin(this.elapsed * 42) * (t - 0.3) * 2.2 : 0;
+    const mx = (ax + bx) * 0.5;
+    const sag = (1 - t) * 4.5;
+    const my = (ay + by) * 0.5 + sag + jitter;
+
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+
+    // Outer tension glow when pulling hard
+    if (t > 0.45) {
+      ctx.strokeStyle = t > 0.72 ? 'rgba(255, 213, 74, 0.72)' : 'rgba(255, 100, 155, 0.58)';
+      ctx.lineWidth = 4.6;
+      ctx.beginPath();
+      ctx.moveTo(ax, ay);
+      ctx.quadraticCurveTo(mx, my, bx, by);
+      ctx.stroke();
+    }
+
+    // Dark pixel-art outline around intertwined arms
+    ctx.strokeStyle = '#2b2130';
+    ctx.lineWidth = 3.6;
+    ctx.beginPath();
+    ctx.moveTo(ax, ay);
+    ctx.quadraticCurveTo(mx, my, bx, by);
+    ctx.stroke();
+
+    // Warm skin-toned arms meeting at the center
+    ctx.strokeStyle = t > 0.72 ? '#ffd6b0' : '#f3c6a5';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.moveTo(ax, ay);
+    ctx.quadraticCurveTo(mx, my, bx, by);
+    ctx.stroke();
+
+    // Clasped hands midpoint
+    ctx.fillStyle = '#2b2130';
+    ctx.beginPath();
+    ctx.arc(mx, my, 2.7, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#f3c6a5';
+    ctx.beginPath();
+    ctx.arc(mx, my, 1.8, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Tiny pulsing pixel heart above the clasped hands
+    const pulseRate = 5 + t * 9;
+    const heartScale = 1 + Math.sin(this.elapsed * pulseRate) * (0.14 + t * 0.14);
+    const hx = mx;
+    const hy = my - 4.8;
+    ctx.translate(hx, hy);
+    ctx.scale(heartScale, heartScale);
+    const heartColor = t > 0.65 ? '#ff4d6d' : '#ff649b';
+    const highlight = t > 0.65 ? '#ffd54a' : '#ffc2d9';
+
+    ctx.fillStyle = '#2b2130';
+    ctx.fillRect(-3.5, -2.5, 7, 4);
+    ctx.fillRect(-2.5, -3.5, 2, 1.5);
+    ctx.fillRect(0.5, -3.5, 2, 1.5);
+    ctx.fillRect(-2.5, 1, 5, 1.5);
+    ctx.fillRect(-1.5, 2, 3, 1.5);
+
+    ctx.fillStyle = heartColor;
+    ctx.fillRect(-2.5, -2, 2, 3);
+    ctx.fillRect(0.5, -2, 2, 3);
+    ctx.fillRect(-1.5, -1, 3, 3);
+    ctx.fillRect(-0.5, 1.5, 1, 1);
+
+    ctx.fillStyle = highlight;
+    ctx.fillRect(-2, -1.5, 1, 1);
+    ctx.restore();
   }
 
   private renderBossArena(ctx: CanvasRenderingContext2D): void {
@@ -1329,6 +1613,16 @@ export class CoopCupheadEngine {
     drawArenaPlayer(this.p1, 'hero', 'J1', '#ffd54a');
     if (this.role !== 'solo') {
       drawArenaPlayer(this.p2, 'sheet', 'J2', '#ff80b0');
+      if (this.p1.alive && this.p2.alive) {
+        this.renderHandHoldLink(
+          ctx,
+          this.p1.x + PLAYER_W * 0.5,
+          this.p1.y + PLAYER_H - 11,
+          this.p2.x + PLAYER_W * 0.5,
+          this.p2.y + PLAYER_H - 11,
+          this.handTension,
+        );
+      }
     }
 
     // Render Projectiles
@@ -1336,64 +1630,114 @@ export class CoopCupheadEngine {
       ctx.save();
       ctx.translate(Math.floor(s.x), Math.floor(s.y));
       if (s.owner === 'p1' || s.owner === 'p2') {
-        // Subtle glow trail behind player shot
-        ctx.fillStyle = s.owner === 'p1' ? 'rgba(255,213,74,0.35)' : 'rgba(255,100,155,0.35)';
-        ctx.beginPath();
-        ctx.arc(-s.vx * 0.018, -s.vy * 0.018, s.r * 1.15, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.fillStyle = s.owner === 'p1' ? '#ffd54a' : '#ff649b';
-        ctx.strokeStyle = '#2b2130';
-        ctx.lineWidth = 1.5;
-        ctx.beginPath();
-        ctx.arc(0, 0, s.r, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.stroke();
-        ctx.fillStyle = '#fffdf0';
-        ctx.fillRect(-1.5, -1.5, 2, 2);
+        const pImg = this.getReadySprite(s.owner === 'p1' ? 'p1Shot' : 'p2Shot');
+        if (pImg) {
+          ctx.rotate(Math.atan2(s.vy, s.vx));
+          ctx.imageSmoothingEnabled = true;
+          const dw = 22;
+          const dh = (pImg.naturalHeight / pImg.naturalWidth) * dw;
+          ctx.drawImage(pImg, -dw * 0.5, -dh * 0.5, dw, dh);
+        } else {
+          // Subtle glow trail fallback while sprite loads
+          ctx.fillStyle = s.owner === 'p1' ? 'rgba(255,213,74,0.35)' : 'rgba(255,100,155,0.35)';
+          ctx.beginPath();
+          ctx.arc(-s.vx * 0.018, -s.vy * 0.018, s.r * 1.15, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = s.owner === 'p1' ? '#ffd54a' : '#ff649b';
+          ctx.strokeStyle = '#2b2130';
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.arc(0, 0, s.r, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+          ctx.fillStyle = '#fffdf0';
+          ctx.fillRect(-1.5, -1.5, 2, 2);
+        }
       } else if (s.kind === 'feather') {
-        const ang = Math.atan2(s.vy, s.vx);
+        const ang = Math.atan2(s.vy, s.vx) - Math.PI;
+        const fImg = this.getReadySprite(this.boss.phase === 2 ? 'featherP2' : 'feather');
         ctx.rotate(ang);
-        ctx.fillStyle = '#d7ecfa';
-        ctx.strokeStyle = '#2b2130';
-        ctx.lineWidth = 1.2;
-        ctx.beginPath();
-        ctx.ellipse(0, 0, 8, 3.2, 0, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.stroke();
-        ctx.fillStyle = '#6da6cc';
-        ctx.fillRect(-4, -0.5, 8, 1);
+        if (fImg) {
+          ctx.imageSmoothingEnabled = true;
+          const dw = this.boss.phase === 2 ? 32 : 28;
+          const dh = (fImg.naturalHeight / fImg.naturalWidth) * dw;
+          ctx.drawImage(fImg, -dw * 0.5, -dh * 0.5, dw, dh);
+        } else {
+          ctx.fillStyle = '#d7ecfa';
+          ctx.strokeStyle = '#2b2130';
+          ctx.lineWidth = 1.2;
+          ctx.beginPath();
+          ctx.ellipse(0, 0, 8, 3.2, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+        }
       } else if (s.kind === 'mate') {
-        ctx.fillStyle = '#64ad54';
-        ctx.strokeStyle = '#2b2130';
-        ctx.lineWidth = 1.2;
-        ctx.beginPath();
-        ctx.arc(0, 0, 5.5, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.stroke();
-        ctx.fillStyle = '#b9f0a8';
-        ctx.fillRect(-2, -3, 3, 2);
+        const mImg = this.getReadySprite('mateShot');
+        if (mImg) {
+          ctx.rotate(Math.atan2(s.vy, s.vx) - Math.PI);
+          ctx.imageSmoothingEnabled = true;
+          const dw = 24;
+          const dh = (mImg.naturalHeight / mImg.naturalWidth) * dw;
+          ctx.drawImage(mImg, -dw * 0.5, -dh * 0.5, dw, dh);
+        } else {
+          ctx.fillStyle = '#64ad54';
+          ctx.strokeStyle = '#2b2130';
+          ctx.lineWidth = 1.2;
+          ctx.beginPath();
+          ctx.arc(0, 0, 5.5, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+          ctx.fillStyle = '#b9f0a8';
+          ctx.fillRect(-2, -3, 3, 2);
+        }
       } else if (s.kind === 'cork') {
-        ctx.fillStyle = '#d49a6a';
-        ctx.strokeStyle = '#2b2130';
-        ctx.lineWidth = 1.2;
-        ctx.fillRect(-5, -4, 10, 8);
-        ctx.strokeRect(-5, -4, 10, 8);
-        ctx.fillStyle = '#f2c89c';
-        ctx.fillRect(-3, -2, 4, 2);
+        const corkImg = this.getReadySprite('termoCork');
+        if (corkImg) {
+          ctx.rotate(Math.sin(this.elapsed * 9 + s.id) * 0.45);
+          ctx.imageSmoothingEnabled = true;
+          const dw = 22;
+          const dh = (corkImg.naturalHeight / corkImg.naturalWidth) * dw;
+          ctx.drawImage(corkImg, -dw * 0.5, -dh * 0.5, dw, dh);
+        } else {
+          ctx.fillStyle = '#d49a6a';
+          ctx.strokeStyle = '#2b2130';
+          ctx.lineWidth = 1.2;
+          ctx.fillRect(-5, -4, 10, 8);
+          ctx.strokeRect(-5, -4, 10, 8);
+          ctx.fillStyle = '#f2c89c';
+          ctx.fillRect(-3, -2, 4, 2);
+        }
       } else if (s.kind === 'steam') {
-        ctx.fillStyle = 'rgba(255,248,238,0.92)';
-        ctx.strokeStyle = '#2b2130';
-        ctx.lineWidth = 1.2;
-        ctx.beginPath();
-        ctx.arc(0, 0, 6.5, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.stroke();
+        const stImg = this.getReadySprite(this.boss.id === 'termo' ? 'termoSteam' : 'steamShot');
+        if (stImg) {
+          ctx.imageSmoothingEnabled = true;
+          const dw = this.boss.id === 'termo' ? 32 : 26;
+          const dh = (stImg.naturalHeight / stImg.naturalWidth) * dw;
+          ctx.drawImage(stImg, -dw * 0.5, -dh * 0.5, dw, dh);
+        } else {
+          ctx.fillStyle = 'rgba(255,248,238,0.92)';
+          ctx.strokeStyle = '#2b2130';
+          ctx.lineWidth = 1.2;
+          ctx.beginPath();
+          ctx.arc(0, 0, 6.5, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+        }
       } else {
-        ctx.fillStyle = '#e5a454';
-        ctx.strokeStyle = '#2b2130';
-        ctx.lineWidth = 1.2;
-        ctx.fillRect(-4, -4, 8, 8);
-        ctx.strokeRect(-4, -4, 8, 8);
+        const cImg = this.getReadySprite('crumb');
+        if (cImg) {
+          ctx.rotate(this.elapsed * 4.5 + s.id);
+          ctx.imageSmoothingEnabled = true;
+          const dw = 20;
+          const dh = (cImg.naturalHeight / cImg.naturalWidth) * dw;
+          ctx.drawImage(cImg, -dw * 0.5, -dh * 0.5, dw, dh);
+        } else {
+          ctx.fillStyle = '#e5a454';
+          ctx.strokeStyle = '#2b2130';
+          ctx.lineWidth = 1.2;
+          ctx.fillRect(-4, -4, 8, 8);
+          ctx.strokeRect(-4, -4, 8, 8);
+        }
       }
       ctx.restore();
     }
@@ -1410,208 +1754,174 @@ export class CoopCupheadEngine {
       ctx.globalAlpha = 0.65;
     }
     const isHit = b.flash > 0;
+    const showHurtPose =
+      this.bossHurtPoseTimer > 0 && (b.state === 'idle' || this.bossHurtPoseTimer > 0.24);
     const rageTint = b.phase === 2 && Math.floor(this.elapsed * 10) % 2 === 0;
 
     if (b.id === 'palomon') {
-      // Giant crowned pigeon boss!
-      const wingY = Math.sin(this.elapsed * 14) * 9;
-      // Tail feathers
-      ctx.fillStyle = isHit ? '#fff8ee' : '#3d4c5c';
-      ctx.strokeStyle = '#2b2130';
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.moveTo(20, 6);
-      ctx.lineTo(40, -2);
-      ctx.lineTo(42, 10);
-      ctx.lineTo(36, 18);
-      ctx.lineTo(20, 14);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-      // Feet
-      ctx.strokeStyle = '#e06c64';
-      ctx.lineWidth = 3;
-      ctx.beginPath();
-      ctx.moveTo(-6, 22);
-      ctx.lineTo(-10, 30);
-      ctx.moveTo(6, 22);
-      ctx.lineTo(2, 30);
-      ctx.stroke();
-      // Plump body
-      ctx.fillStyle = isHit ? '#fff8ee' : '#58697d';
-      ctx.strokeStyle = '#2b2130';
-      ctx.lineWidth = 2.5;
-      ctx.beginPath();
-      ctx.ellipse(0, 4, 28, 22, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-      // Chest iridescence sheen
-      if (!isHit) {
-        ctx.fillStyle = '#7391ab';
-        ctx.beginPath();
-        ctx.ellipse(-10, 8, 12, 12, 0, 0, Math.PI * 2);
-        ctx.fill();
+      // Pick exact animation frame from the 8 custom El Rey Palomón sprites!
+      let pose: PalomonSpriteKey;
+      if (b.state === 'ko') {
+        pose = 'ko';
+      } else if (showHurtPose) {
+        pose = 'hurt';
+      } else if (b.state === 'enraged') {
+        pose = 'enraged';
+      } else if (b.state === 'swoop') {
+        pose = 'swoop';
+      } else if (b.state === 'volley') {
+        pose = 'volley';
+      } else if (b.state === 'telegraph') {
+        pose = 'telegraph';
+      } else {
+        pose = Math.floor(this.elapsed * 6.5) % 2 === 0 ? 'idle1' : 'idle2';
       }
-      // Layered flapping wing
-      ctx.fillStyle = isHit ? '#fff8ee' : '#7d92ab';
-      ctx.beginPath();
-      ctx.ellipse(8, -2 + wingY * 0.6, 20, 11, -0.35, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-      if (!isHit) {
+
+      const sprite = this.getReadySprite(pose);
+      if (sprite) {
+        if (b.state === 'swoop' && b.dir === 1) {
+          ctx.scale(-1, 1);
+        }
+        if (isHit) {
+          ctx.translate(1.5, -0.75);
+          ctx.filter = 'brightness(1.4)';
+        }
+        const targetH = b.state === 'swoop' ? 56 : 70;
+        const targetW = (sprite.naturalWidth / sprite.naturalHeight) * targetH;
+        // Subtle Phase 2 crimson aura behind Palomón
+        if (b.phase === 2 && b.state !== 'ko') {
+          ctx.save();
+          ctx.filter = 'none';
+          ctx.globalAlpha = 0.25 + Math.sin(this.elapsed * 14) * 0.12;
+          ctx.fillStyle = '#ff4d6d';
+          ctx.beginPath();
+          ctx.arc(0, 0, targetH * 0.56, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
+        ctx.imageSmoothingEnabled = true;
+        ctx.drawImage(sprite, -targetW * 0.5, -targetH * 0.5, targetW, targetH);
+      } else {
+        // Fallback silhouette while sprite loads
+        ctx.fillStyle = isHit ? '#fff8ee' : '#58697d';
         ctx.strokeStyle = '#2b2130';
-        ctx.lineWidth = 1.5;
+        ctx.lineWidth = 2.5;
         ctx.beginPath();
-        ctx.moveTo(0, -1 + wingY * 0.6);
-        ctx.lineTo(20, -4 + wingY * 0.6);
-        ctx.moveTo(2, 3 + wingY * 0.6);
-        ctx.lineTo(18, 1 + wingY * 0.6);
+        ctx.ellipse(0, 4, 28, 22, 0, 0, Math.PI * 2);
+        ctx.fill();
         ctx.stroke();
       }
-      // Head + beak
-      ctx.fillStyle = isHit ? '#fff8ee' : rageTint ? '#ff649b' : '#4a89a6';
-      ctx.strokeStyle = '#2b2130';
-      ctx.lineWidth = 2.5;
-      ctx.beginPath();
-      ctx.arc(-18, -10, 13.5, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-      ctx.fillStyle = '#ffd54a';
-      ctx.beginPath();
-      ctx.moveTo(-29, -12);
-      ctx.lineTo(-42, -7);
-      ctx.lineTo(-29, -2);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-      // Golden Crown + crimson jewel
-      ctx.fillStyle = '#ffd54a';
-      ctx.beginPath();
-      ctx.moveTo(-28, -22);
-      ctx.lineTo(-26, -34);
-      ctx.lineTo(-19, -26);
-      ctx.lineTo(-14, -35);
-      ctx.lineTo(-9, -22);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-      ctx.fillStyle = '#ff4d6d';
-      ctx.fillRect(-19, -25, 4, 4);
-      // Fierce Eye + angry eyebrow
-      ctx.fillStyle = '#fff8ee';
-      ctx.fillRect(-24, -15, 7, 6);
-      ctx.fillStyle = rageTint ? '#d92638' : '#2b2130';
-      ctx.fillRect(-23, -14, 4, 4);
-      ctx.fillStyle = '#ffffff';
-      ctx.fillRect(-23, -14, 1.5, 1.5);
-      ctx.strokeStyle = '#2b2130';
-      ctx.lineWidth = 2.2;
-      ctx.beginPath();
-      ctx.moveTo(-26, -18);
-      ctx.lineTo(-16, -14);
-      ctx.stroke();
     } else if (b.id === 'carpincho') {
-      // Giant shaded capybara boss!
-      ctx.fillStyle = isHit ? '#fff8ee' : rageTint ? '#d46a44' : '#9c6b43';
-      ctx.strokeStyle = '#2b2130';
-      ctx.lineWidth = 2.5;
-      ctx.beginPath();
-      ctx.roundRect(-34, -22, 68, 48, 18);
-      ctx.fill();
-      ctx.stroke();
-      // Belly highlight
-      if (!isHit) {
-        ctx.fillStyle = '#b88356';
+      // Pick exact animation frame from the 8 custom El Gran Carpincho sprites!
+      let pose: PalomonSpriteKey;
+      if (b.state === 'ko') {
+        pose = 'carpKo';
+      } else if (showHurtPose) {
+        pose = 'carpHurt';
+      } else if (b.state === 'charge') {
+        pose = 'carpCharge';
+      } else if (b.state === 'volley') {
+        pose = 'carpVolley';
+      } else if (b.state === 'telegraph') {
+        pose = 'carpTelegraph';
+      } else if (b.phase === 2 && Math.floor(this.elapsed * 3.5) % 2 === 0) {
+        pose = 'carpEnraged';
+      } else {
+        pose = Math.floor(this.elapsed * 5) % 2 === 0 ? 'carpIdle1' : 'carpIdle2';
+      }
+
+      const sprite = this.getReadySprite(pose);
+      if (sprite) {
+        if (b.state === 'charge' && b.dir === 1) {
+          ctx.scale(-1, 1);
+        }
+        if (isHit) {
+          ctx.translate(1.5, -0.5);
+          ctx.filter = 'brightness(1.38)';
+        }
+        const targetH = b.state === 'ko' ? 50 : b.state === 'charge' ? 56 : 70;
+        const targetW = (sprite.naturalWidth / sprite.naturalHeight) * targetH;
+        // Anchor feet solidly to bottom of boss hitbox / ARENA_GROUND_Y
+        ctx.imageSmoothingEnabled = true;
+        ctx.drawImage(sprite, -targetW * 0.5, b.h * 0.5 - targetH + 4, targetW, targetH);
+      } else {
+        // Fallback silhouette
+        ctx.fillStyle = isHit ? '#fff8ee' : rageTint ? '#d46a44' : '#9c6b43';
+        ctx.strokeStyle = '#2b2130';
+        ctx.lineWidth = 2.5;
         ctx.beginPath();
-        ctx.ellipse(-4, 10, 22, 12, 0, 0, Math.PI * 2);
+        ctx.roundRect(-34, -22, 68, 48, 18);
+        ctx.fill();
+        ctx.stroke();
+      }
+    } else {
+      // TERMO SUPREMO (El Monumental) — 8 custom River Plate thermos poses!
+      let pose: PalomonSpriteKey;
+      if (b.state === 'ko') {
+        pose = 'termoKo';
+      } else if (showHurtPose) {
+        pose = 'termoHurt';
+      } else if (b.state === 'enraged') {
+        pose =
+          b.phase === 2 && Math.floor(this.elapsed * 5) % 2 === 0
+            ? 'termoEnraged'
+            : 'termoSteamAttack';
+      } else if (b.state === 'volley') {
+        pose = 'termoVolley';
+      } else if (b.state === 'telegraph') {
+        pose = 'termoTelegraph';
+      } else if (b.phase === 2 && Math.floor(this.elapsed * 3.5) % 2 === 0) {
+        pose = 'termoEnraged';
+      } else {
+        pose = Math.floor(this.elapsed * 4.5) % 2 === 0 ? 'termoIdle1' : 'termoIdle2';
+      }
+
+      const sprite = this.getReadySprite(pose);
+      if (sprite) {
+        if (isHit) {
+          ctx.translate(1.5, -0.5);
+          ctx.filter = 'brightness(1.38)';
+        }
+        const targetH = b.state === 'ko' ? 58 : b.state === 'enraged' ? 76 : 74;
+        const targetW = (sprite.naturalWidth / sprite.naturalHeight) * targetH;
+        // Subtle Phase 2 red energy glow behind Termo Supremo
+        if (b.phase === 2 && b.state !== 'ko') {
+          ctx.save();
+          ctx.filter = 'none';
+          ctx.globalAlpha = 0.22 + Math.sin(this.elapsed * 14) * 0.1;
+          ctx.fillStyle = '#ff2b4a';
+          ctx.beginPath();
+          ctx.arc(0, 0, targetH * 0.5, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
+        ctx.imageSmoothingEnabled = true;
+        ctx.drawImage(sprite, -targetW * 0.5, b.h * 0.5 - targetH + 4, targetW, targetH);
+      } else {
+        // Fallback silhouette while sprite loads
+        ctx.fillStyle = isHit ? '#fff8ee' : '#eef4fa';
+        ctx.strokeStyle = '#2b2130';
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.roundRect(-22, -26, 44, 58, 8);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#d92638';
+        ctx.beginPath();
+        ctx.moveTo(-21, -8);
+        ctx.lineTo(21, 14);
+        ctx.lineTo(21, 24);
+        ctx.lineTo(-21, 2);
+        ctx.closePath();
         ctx.fill();
       }
-      // Snout & nostrils
-      ctx.fillStyle = isHit ? '#fff8ee' : '#7a5030';
-      ctx.beginPath();
-      ctx.roundRect(-42, -12, 22, 20, 8);
-      ctx.fill();
-      ctx.stroke();
-      ctx.fillStyle = '#2b2130';
-      ctx.fillRect(-38, -6, 3, 4);
-      // Ears
-      ctx.fillStyle = '#7a5030';
-      ctx.fillRect(-8, -28, 10, 8);
-      ctx.strokeRect(-8, -28, 10, 8);
-      // Cool sunglasses
-      ctx.fillStyle = '#1b1622';
-      ctx.fillRect(-30, -16, 16, 7);
-      ctx.fillStyle = '#74b9e8';
-      ctx.fillRect(-28, -14, 5, 2);
-      // Giant mate gourd + bombilla straw resting on back
-      ctx.strokeStyle = '#d9e3eb';
-      ctx.lineWidth = 2.5;
-      ctx.beginPath();
-      ctx.moveTo(16, -26);
-      ctx.lineTo(26, -38);
-      ctx.stroke();
-      ctx.fillStyle = '#67b064';
-      ctx.strokeStyle = '#2b2130';
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.arc(14, -24, 10, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-      ctx.fillStyle = '#805232';
-      ctx.fillRect(6, -32, 16, 4);
-    } else {
-      // Termo Supremo (River Plate red-and-white thermos!)
-      // Side handle
-      ctx.strokeStyle = '#2b2130';
-      ctx.lineWidth = 5;
-      ctx.beginPath();
-      ctx.roundRect(18, -14, 12, 32, 6);
-      ctx.stroke();
-      ctx.strokeStyle = '#4c4259';
-      ctx.lineWidth = 2.5;
-      ctx.stroke();
-
-      ctx.fillStyle = isHit ? '#fff8ee' : '#eef4fa';
-      ctx.strokeStyle = '#2b2130';
-      ctx.lineWidth = 2.5;
-      ctx.beginPath();
-      ctx.roundRect(-22, -26, 44, 58, 8);
-      ctx.fill();
-      ctx.stroke();
-      // Diagonal River Plate stripe
-      ctx.fillStyle = '#d92638';
-      ctx.beginPath();
-      ctx.moveTo(-21, -8);
-      ctx.lineTo(21, 14);
-      ctx.lineTo(21, 24);
-      ctx.lineTo(-21, 2);
-      ctx.closePath();
-      ctx.fill();
-      // Pressure cap
-      ctx.fillStyle = b.state === 'enraged' ? '#ff649b' : '#2b2130';
-      ctx.fillRect(-16, -36, 32, 12);
-      ctx.fillStyle = '#d92638';
-      ctx.fillRect(-14, -34, 28, 3);
-      // Angry eyes + brows
-      ctx.fillStyle = '#fff8ee';
-      ctx.fillRect(-16, -14, 10, 7);
-      ctx.fillRect(2, -14, 10, 7);
-      ctx.fillStyle = rageTint ? '#ff2b4a' : '#2b2130';
-      ctx.fillRect(-14, -12, 5, 4);
-      ctx.fillRect(4, -12, 5, 4);
-      ctx.strokeStyle = '#2b2130';
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.moveTo(-17, -16);
-      ctx.lineTo(-5, -13);
-      ctx.moveTo(13, -16);
-      ctx.lineTo(1, -13);
-      ctx.stroke();
     }
 
     if (b.state === 'telegraph') {
+      ctx.filter = 'none';
       ctx.strokeStyle = '#ffd54a';
       ctx.lineWidth = 2;
+      ctx.globalAlpha = 0.65;
       ctx.beginPath();
       ctx.arc(0, 0, Math.max(b.w, b.h) * 0.62, 0, Math.PI * 2);
       ctx.stroke();
